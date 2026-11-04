@@ -17,7 +17,7 @@ import {
 import { UploadOutlined, RollbackOutlined } from '@ant-design/icons'
 import { useNavigate, useLocation } from 'react-router-dom'
 import dayjs from 'dayjs'
-import { submitCandidateRegistration } from '../services/Services'
+import { submitCandidateRegistration, fetchRegistrationStates } from '../services/Services'
 
 const { Option } = Select
 const { Title, Text } = Typography
@@ -105,13 +105,11 @@ This declaration shall be governed by the laws of India. Any dispute arising out
 Applicant Declaration
 I confirm that: I have carefully read and understood all the terms and conditions; I voluntarily accept and agree to abide by them; I understand that completion of this registration does not create any contractual employment relationship with V2 Retail Limited; I understand that any employment opportunity shall be entirely at the discretion of the Company and subject to its recruitment process and business requirements; and I shall not raise any claim for employment, compensation, damages, or other benefits solely on the basis of my participation in this training program.`
 
-const PROGRAMS = [
-  'Retail Foundation Program',
-  'Store Management Program',
-  'Leadership Development Program',
-  'Corporate Functional Program',
-]
-const QUALIFICATIONS = ['12th', 'Diploma', 'Graduate', 'Post Graduate', 'Other']
+// The reference form (REGISTRATION FORM FOR STORE CANDIDATES.docx) offers a single
+// programme -- Retail Foundation Program -- so the other three are no longer listed.
+// Existing submissions that chose them are unaffected; the column is untouched.
+const PROGRAMS = ['Retail Foundation Program']
+const QUALIFICATIONS = ['12th or 10+2', 'Diploma', 'Graduate', 'Post Graduate', 'Other']
 
 // antd Upload helper: keep the file locally (don't auto-upload), single file each.
 const singleFileProps = (onFile) => ({
@@ -153,13 +151,32 @@ const CandidateRegistrationForm = () => {
     Aadhaar: null,
     Marksheet: null,
   })
+  const [states, setStates] = useState([])
 
   const setFile = (key) => (file) => setFilesState((s) => ({ ...s, [key]: file }))
+
+  // States for the "Training Preferred Location" dropdown. The endpoint is
+  // anonymous, same as the submit, so this works on the pre-login form too.
+  // A failure here must not block the form -- the user can still submit without
+  // a state, so we log and carry on rather than showing an error.
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      try {
+        const res = await fetchRegistrationStates()
+        if (!cancelled && Array.isArray(res?.data)) setStates(res.data)
+      } catch (error) {
+        console.error('Could not load states for the location dropdown:', error)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const onFinish = async (values) => {
     const fd = new FormData()
     fd.append('ProgramApplyingFor', values.ProgramApplyingFor || '')
-    fd.append('ModeOfTraining', values.ModeOfTraining || '')
     fd.append('FullName', values.FullName || '')
     fd.append('MobileNumber', values.MobileNumber || '')
     fd.append('WhatsAppNumber', values.WhatsAppNumber || '')
@@ -173,7 +190,9 @@ const CandidateRegistrationForm = () => {
     fd.append('Specialization', values.Specialization || '')
     fd.append('CollegeUniversity', values.CollegeUniversity || '')
     fd.append('PassingYear', values.PassingYear ? String(values.PassingYear) : '')
-    fd.append('PreferredLearningMode', values.PreferredLearningMode || '')
+    fd.append('TrainingState', values.TrainingState || '')
+    fd.append('TrainingCity', values.TrainingCity || '')
+    fd.append('TrainingLocality', values.TrainingLocality || '')
     fd.append('AgreedToTerms', values.AgreedToTerms ? 'true' : 'false')
 
     if (filesState.Photo) fd.append('Photo', filesState.Photo)
@@ -218,7 +237,7 @@ const CandidateRegistrationForm = () => {
             <Title level={isMobile ? 4 : 3} style={{ margin: 0 }}>
               V2 Pathshala Registration Form
             </Title>
-            <Text type="secondary">V2 Pathshala</Text>
+            <Text type="secondary">Retail Foundation Certification Program (RFCP)</Text>
           </div>
           {/* spacer to keep the title visually centered opposite the back button */}
           <div style={{ width: 40, visibility: 'hidden' }} />
@@ -227,7 +246,7 @@ const CandidateRegistrationForm = () => {
 
         <Form form={form} layout="vertical" onFinish={onFinish} scrollToFirstError>
           {/* Link 1 + Link 2 */}
-          <Divider orientation="left">Program</Divider>
+          <Divider orientation="left">Program Applying For</Divider>
           <Row gutter={16}>
             <Col xs={24} md={12}>
               <Form.Item
@@ -241,18 +260,6 @@ const CandidateRegistrationForm = () => {
                       {p}
                     </Option>
                   ))}
-                </Select>
-              </Form.Item>
-            </Col>
-            <Col xs={24} md={12}>
-              <Form.Item
-                label="Mode of Training"
-                name="ModeOfTraining"
-                rules={[{ required: true, message: 'Please select mode of training!' }]}
-              >
-                <Select placeholder="Select mode">
-                  <Option value="Online">Online</Option>
-                  <Option value="Offline/Classroom">Offline/Classroom</Option>
                 </Select>
               </Form.Item>
             </Col>
@@ -376,19 +383,44 @@ const CandidateRegistrationForm = () => {
             </Col>
           </Row>
 
-          {/* Training Preference */}
-          <Divider orientation="left">Training Preference</Divider>
+          {/* Training Preferred Location */}
+          <Divider orientation="left">Training Preferred Location</Divider>
           <Row gutter={16}>
             <Col xs={24} md={12}>
               <Form.Item
-                label="Preferred Learning Mode"
-                name="PreferredLearningMode"
-                rules={[{ required: true, message: 'Please select learning mode!' }]}
+                label="State"
+                name="TrainingState"
+                rules={[{ required: true, message: 'Please select a state!' }]}
               >
-                <Select placeholder="Select learning mode">
-                  <Option value="Online">Online</Option>
-                  <Option value="Classroom">Classroom</Option>
+                <Select
+                  placeholder="Select state"
+                  showSearch
+                  optionFilterProp="children"
+                  loading={states.length === 0}
+                >
+                  {states.map((s) => (
+                    <Option key={s} value={s}>
+                      {s}
+                    </Option>
+                  ))}
                 </Select>
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="City"
+                name="TrainingCity"
+                rules={[{ required: true, message: 'Please enter a city!' }]}
+              >
+                <Input placeholder="City" maxLength={200} />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Row gutter={16}>
+            <Col xs={24} md={12}>
+              {/* "(If Any)" on the reference form -- optional. */}
+              <Form.Item label="Locality (If Any)" name="TrainingLocality">
+                <Input placeholder="Locality" maxLength={400} />
               </Form.Item>
             </Col>
           </Row>

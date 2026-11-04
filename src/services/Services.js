@@ -559,6 +559,13 @@ export const submitCandidateRegistration = async (fd) => {
   return response.data
 }
 
+// States for the registration form's "Training Preferred Location" dropdown.
+// [AllowAnonymous] like Register above -- the form is reachable before login.
+export const fetchRegistrationStates = async () => {
+  const response = await axiosInstance.get('/api/CandidateRegistration/States')
+  return response.data
+}
+
 // List filled V2 Pathshala registrations (IT Superadmin page). Optional search + date range.
 export const getPathshalaRegistrations = async ({
   search = '',
@@ -2211,6 +2218,58 @@ export const viewSalarySlip = async (ecode, payload) => {
   }
 }
 
+// ---- Salary Slips V2 (data from dbo.tblSalarySlipData, filled by the uploader) ----
+// Same response shape as viewSalarySlip, so the slip renders with the same layout.
+export const viewSalarySlipV2 = async (ecode, month) =>
+  axiosInstance.get(
+    `api/SalarySlipV2/slip?ecode=${encodeURIComponent(ecode)}&month=${encodeURIComponent(month)}`,
+  )
+
+// month = 'Sep-26'
+export const uploadSalarySlipV2 = async (file, month) => {
+  const formData = new FormData()
+  formData.append('File', file)
+  formData.append('Month', month)
+  const response = await axiosInstance.post('api/SalarySlipV2/upload', formData, {
+    headers: { Accept: '*/*' },
+  })
+  return response.data
+}
+
+export const getSalarySlipV2Months = async () => {
+  const response = await axiosInstance.get('api/SalarySlipV2/months')
+  return response.data
+}
+
+export const downloadSalarySlipV2Template = async () =>
+  axiosInstance.get('api/SalarySlipV2/template', { responseType: 'blob' })
+
+// One uploaded month, paged: { total, totals, rows }
+export const getSalarySlipV2MonthData = async ({ month, search = '', page = 1, pageSize = 20 }) => {
+  const params = new URLSearchParams({ month, page, pageSize })
+  if (search) params.append('search', search)
+  const response = await axiosInstance.get(`api/SalarySlipV2/month-data?${params.toString()}`)
+  return response.data
+}
+
+// Delete selected employees of a month ({ month, ecodes }) or the whole month
+// ({ month, allMonth: true, confirm: month }). Rows stay recoverable in history.
+export const deleteSalarySlipV2 = async ({ month, ecodes = [], allMonth = false, confirm = '' }) => {
+  const response = await axiosInstance.post('api/SalarySlipV2/delete', {
+    month,
+    ecodes,
+    allMonth,
+    confirm,
+  })
+  return response.data
+}
+
+// Whole month as .xlsx (template layout, re-uploadable)
+export const exportSalarySlipV2Month = async (month) =>
+  axiosInstance.get(`api/SalarySlipV2/month-export?month=${encodeURIComponent(month)}`, {
+    responseType: 'blob',
+  })
+
 export const uploadOfferLetter = async (formData) => {
   try {
     const response = await axiosInstance.post('api/Candidate/InsertOfferLetter', formData, {
@@ -2601,6 +2660,25 @@ export const getRBACHierarchy = async () => {
     console.error('Error fetching Full and Final list:', error)
     throw error
   }
+}
+
+// RBAC change history: who changed which permission, old -> new, with
+// employee id, ecode, IP and date/time. All filters optional; newest first.
+export const getRbacChangeHistory = async ({
+  roleId,
+  fromDate = '',
+  toDate = '',
+  changedBy = '',
+  top = 2000,
+} = {}) => {
+  const params = new URLSearchParams()
+  if (roleId) params.append('roleId', roleId)
+  if (fromDate) params.append('fromDate', fromDate)
+  if (toDate) params.append('toDate', toDate)
+  if (changedBy) params.append('changedBy', changedBy)
+  params.append('top', top)
+  const response = await axiosInstance.get(`/api/RBAC/change-history?${params.toString()}`)
+  return response.data
 }
 
 export const createNewGroup = async (id, groupName) => {
@@ -3151,6 +3229,18 @@ export const validateMinwage = async (payload) => {
 export const fetchMinWages = async () => {
   try {
     const response = await axiosInstance.get('/api/MinWage/states')
+    return response
+  } catch (error) {
+    throw error
+  }
+}
+
+// Store-wise minimum wages, for the Generate Offer Letter page. Kept separate
+// from fetchMinWages: that one is STATE-wise (29 rows) and the offer-letter
+// salary structure needs per-store figures, which differ inside a state.
+export const fetchStoreMinWages = async () => {
+  try {
+    const response = await axiosInstance.get('/api/StoreMinWage/stores')
     return response
   } catch (error) {
     throw error
@@ -3870,4 +3960,73 @@ export const uploadDesignationsExcel = async (file) => {
   } catch (error) {
     throw error
   }
+}
+
+// ---- Employee Movement (/employees/employee-movement) --------------------------------
+// Location / Department / RM / Designation change requests with step-wise approvals.
+export const getEmployeeMovementPreview = async (ecode) => {
+  const res = await axiosInstance.get('/api/EmployeeMovement/Preview', { params: { ecode } })
+  return res.data
+}
+
+export const checkEmployeeMovementSeat = async (payload) => {
+  const res = await axiosInstance.post('/api/EmployeeMovement/SeatCheck', payload)
+  return res.data
+}
+
+export const createEmployeeMovement = async (payload) => {
+  const res = await axiosInstance.post('/api/EmployeeMovement/Create', payload)
+  return res.data
+}
+
+export const getEmployeeMovementList = async (scope = 'pending', status) => {
+  const params = { scope }
+  if (status !== undefined && status !== null && status !== '') params.status = status
+  const res = await axiosInstance.get('/api/EmployeeMovement/List', { params })
+  return res.data
+}
+
+export const getEmployeeMovement = async (id) => {
+  const res = await axiosInstance.get(`/api/EmployeeMovement/${id}`)
+  return res.data
+}
+
+export const actOnEmployeeMovement = async (id, payload) => {
+  const res = await axiosInstance.post(`/api/EmployeeMovement/${id}/Action`, payload)
+  return res.data
+}
+
+export const cancelEmployeeMovement = async (id, remarks) => {
+  const res = await axiosInstance.post(`/api/EmployeeMovement/${id}/Cancel`, { remarks })
+  return res.data
+}
+
+export const getEmployeeMovementHistory = async (ecode) => {
+  const res = await axiosInstance.get('/api/EmployeeMovement/History', { params: { ecode } })
+  return res.data
+}
+
+// Applies every fully-approved movement whose effective date has come (the nightly job does the same).
+export const applyDueEmployeeMovements = async () => {
+  const res = await axiosInstance.post('/api/EmployeeMovement/ApplyDue')
+  return res.data
+}
+
+// Receiving approver for a target location (CM of the store / department HOD for Head Office).
+export const getEmployeeMovementLocationHead = async (locationId, departmentId) => {
+  const params = { locationId }
+  if (departmentId) params.departmentId = departmentId
+  const res = await axiosInstance.get('/api/EmployeeMovement/LocationHead', { params })
+  return res.data
+}
+
+// Department -> HOD master used for Head Office movement approvals.
+export const getDepartmentHods = async () => {
+  const res = await axiosInstance.get('/api/EmployeeMovement/DepartmentHod')
+  return res.data
+}
+
+export const setDepartmentHod = async (departmentId, hodEcode) => {
+  const res = await axiosInstance.post('/api/EmployeeMovement/DepartmentHod', { departmentId, hodEcode })
+  return res.data
 }

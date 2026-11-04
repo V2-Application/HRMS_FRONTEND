@@ -12,6 +12,12 @@ const ProcessedSalaryRequest1 = React.lazy(
   () => import('./components/payroll/ProcessSalaryRequest1'),
 )
 const DocumentGenerate = React.lazy(() => import('./components/payroll/DocumentGenerate'))
+const GenerateAppointmentLetter = React.lazy(() =>
+  import('./components/employee/GenerateAppointmentLetter/GenerateAppointmentLetter'),
+)
+const EmployeeMovement = React.lazy(() =>
+  import('./components/employee/EmployeeMovement/EmployeeMovement'),
+)
 const ApplicationForm = React.lazy(() => import('./employees/ApplicationForm'))
 const InterviewForm = React.lazy(() => import('./components/form/InterviewForm '))
 
@@ -82,6 +88,9 @@ const LeavesMaster = React.lazy(() => import('./views/pages/Masters/LeaveMaster'
 const StoreAdd = React.lazy(() => import('../src/components/store/StoreAdd'))
 const StoreList = React.lazy(() => import('../src/components/store/StoreList'))
 const ApplicantList = React.lazy(() => import('../src/components/applicant/ApplicantList'))
+const GenerateOfferLetter = React.lazy(
+  () => import('./components/applicant/GenerateOfferLetter/GenerateOfferLetter'),
+)
 const AddNewEmploye = React.lazy(() => import('../src/employees/AddNewEmployee'))
 const Interviews = React.lazy(() => import('./views/pages/Interviewer/InterviewsList'))
 const StoreLocations = React.lazy(() => import('./views/pages/Masters/SeatMaster'))
@@ -229,6 +238,8 @@ const ESI = React.lazy(() => import('./SalaryMasters/ESI'))
 const GratuityBonus = React.lazy(() => import('./SalaryMasters/GratuityBonus'))
 
 const SalarySlips = React.lazy(() => import('./components/payroll/SalarySlips'))
+const SalarySlipsV2 = React.lazy(() => import('./components/payroll/SalarySlipsV2'))
+const SalarySlipV2Upload = React.lazy(() => import('./components/payroll/SalarySlipV2Upload'))
 
 const LocEmp = React.lazy(() => import('./SalaryNew/LocEmp'))
 const SalaryStatus = React.lazy(() => import('./SalaryNew/SalaryStatus'))
@@ -274,6 +285,9 @@ const EmployeeChangeLogs = React.lazy(
 )
 const AttendanceChangeLogs = React.lazy(
   () => import('./components/AttendanceChangeLog/AttendanceChangeLog'),
+)
+const RbacChangeHistory = React.lazy(
+  () => import('./components/RbacChangeHistory/RbacChangeHistory'),
 )
 const ShiftMasterCrud = React.lazy(() => import('./ShiftMaster/ShiftMasterCrud'))
 const RoleMasterCrud = React.lazy(() => import('./RoleMaster/RoleMasterCrud'))
@@ -434,6 +448,23 @@ const routes = [
     roles: ['Master', 'HR'],
   },
   {
+    // Appointment letter with the offer letter's salary calculation (v4 + store MW)
+    // and the old appointment letter template. Access is set in RBAC
+    // (SubModule 'Generate Appointment Letter').
+    path: '/employees/generate-appointment-letter',
+    exact: true,
+    name: 'Generate Appointment Letter',
+    element: GenerateAppointmentLetter,
+    roles: ['Master', 'HR', 'SuperAdmin', 'IT Superadmin'],
+  },
+  {
+    path: '/employees/employee-movement',
+    exact: true,
+    name: 'Employee Movement',
+    element: EmployeeMovement,
+    roles: ['Master', 'HR', 'HR-HEAD', 'SuperAdmin', 'IT Superadmin'],
+  },
+  {
     path: '/bank-paid',
     exact: true,
     name: 'Paid By Bank',
@@ -493,6 +524,37 @@ const routes = [
       'RegionalManager',
       'Zone',
     ],
+  },
+  {
+    // Salary Slips V2: data from dbo.tblSalarySlipData (month-wise uploader).
+    // Access is decided by RBAC (SubModule 'Salary Slips V2'), like every other page.
+    path: '/salary-slips-v2',
+    exact: true,
+    name: 'Salary Slips V2',
+    element: SalarySlipsV2,
+    roles: [
+      'Audit',
+      'HR',
+      'Employee',
+      'RetailHead',
+      'ClusterManager',
+      'StoreHR',
+      'SuperAdmin',
+      'Master',
+      'Finance',
+      'RegionalManager',
+      'Zone',
+      'IT Superadmin',
+    ],
+  },
+  {
+    // Month-wise uploader for Salary Slips V2. Who may open it is set in RBAC
+    // (SubModule 'Salary Slips V2 Upload'); the upload API checks the same route.
+    path: '/salary-slips-v2-upload',
+    exact: true,
+    name: 'Salary Slips V2 Upload',
+    element: SalarySlipV2Upload,
+    roles: ['Master', 'SuperAdmin', 'IT Superadmin'],
   },
   {
     path: '/salary-control-panel',
@@ -760,6 +822,12 @@ const routes = [
     name: 'Applicant List',
     element: ApplicantList,
     roles: ['Audit', 'HR', 'Employee', 'ClusterManager', 'StoreHR', 'SuperAdmin', 'Master'],
+  },
+  {
+    path: '/applicant/generate-offer-letter',
+    name: 'Generate Offer Letter',
+    element: GenerateOfferLetter,
+    roles: ['HR', 'SuperAdmin', 'Master', 'IT Superadmin'],
   },
   {
     path: '/applicant/add_new/:id',
@@ -1728,6 +1796,12 @@ const routes = [
     path: '/attendance-logs',
     name: 'Attendance Logs',
     element: AttendanceChangeLogs,
+    roles: ['IT Superadmin'],
+  },
+  {
+    path: '/rbac-change-history',
+    name: 'RBAC Change History',
+    element: RbacChangeHistory,
     roles: ['IT Superadmin'],
   },
   {

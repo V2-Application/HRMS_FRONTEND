@@ -209,6 +209,13 @@ const EmployeeAddNew = () => {
     }
   }, [watch_location])
 
+  // Head Office (RH01): every attachment is mandatory when the candidate joins there.
+  // Other locations keep the standard mandatory list. Location labels are "STCODE-Name".
+  const isRH01Location =
+    !!watch_location &&
+    (locations.find((l) => l.locationId === watch_location)?.locationName || '').split('-')[0].trim().toUpperCase() ===
+      'RH01'
+
   const isImageFile = (fileName) => /\.(jpg|jpeg|png|gif|bmp|webp)$/i.test(fileName)
   const isPdfFile = (fileName) => /\.pdf$/i.test(fileName)
   const isExcelFile = (fileName) => /\.(xls|xlsx)$/i.test(fileName)
@@ -2084,15 +2091,17 @@ const EmployeeAddNew = () => {
   }
 
   const validateMandatoryAttachments = () => {
-    const mandatoryAttachments = [
-      { key: 'Pan', label: 'PAN Card Attachment' },
-      { key: 'Aadhar', label: 'Aadhar Attachment (Front)' },
-      { key: 'AadharBack', label: 'Aadhar Attachment (Back)' },
-      { key: 'BankPassbook', label: 'Passbook Attachment/Cancel Cheque' },
-      { key: 'BankStatementVideo', label: 'Bank Statement Video' },
-      { key: 'Education', label: 'Education Attachment' },
-      { key: 'Resume', label: 'Resume Attachment' },
-    ]
+    const mandatoryAttachments = isRH01Location
+      ? attachmentLabels.map((a) => ({ key: a.value, label: a.lable }))
+      : [
+          { key: 'Pan', label: 'PAN Card Attachment' },
+          { key: 'Aadhar', label: 'Aadhar Attachment (Front)' },
+          { key: 'AadharBack', label: 'Aadhar Attachment (Back)' },
+          { key: 'BankPassbook', label: 'Passbook Attachment/Cancel Cheque' },
+          { key: 'BankStatementVideo', label: 'Bank Statement Video' },
+          { key: 'Education', label: 'Education Attachment' },
+          { key: 'Resume', label: 'Resume Attachment' },
+        ]
 
     const missingAttachments = []
 
@@ -2979,6 +2988,20 @@ const EmployeeAddNew = () => {
       setActiveTab('5') // Navigate to Qualification tab
       await dispatch(set({ loading: false }))
       return
+    }
+
+    // RH01 (Head Office): location is picked on the General tab, after the Attachments
+    // tab was checked -- so re-check the full attachment list on submit.
+    if (isRH01Location) {
+      const attachmentValidation = validateMandatoryAttachments()
+      if (!attachmentValidation.isValid) {
+        message.error(
+          `All attachments are mandatory for Head Office (RH01). Please upload: ${attachmentValidation.missingAttachments.join(', ')}`,
+        )
+        setActiveTab('1')
+        await dispatch(set({ loading: false }))
+        return
+      }
     }
 
     const ef = new FormData()
@@ -4093,7 +4116,7 @@ const EmployeeAddNew = () => {
                       'Education',
                       'Resume',
                     ]
-                    const isMandatory = mandatoryAttachments.includes(attachment.value)
+                    const isMandatory = isRH01Location || mandatoryAttachments.includes(attachment.value)
                     const isEmpty = currentFileList.length === 0
                     const acceptFileTypes =
                       attachment.value === 'BankStatementVideo'

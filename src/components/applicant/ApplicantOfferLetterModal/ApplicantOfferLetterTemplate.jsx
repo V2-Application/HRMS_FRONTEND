@@ -43,6 +43,7 @@ const ApplicantOfferLetterTemplate = ({
     offerDate,
     id,
     location,
+    salutation,
     hrName,
     reportingManager,
     workHours,
@@ -387,7 +388,9 @@ const ApplicantOfferLetterTemplate = ({
 
             <Paragraph>
               <Text strong>
-                Dear Mr.{' '}
+                {/* Defaults to "Mr." so the Applicant List modal, which sends no
+                    salutation, prints exactly as it always has. */}
+                Dear {salutation || 'Mr.'}{' '}
                 {(candidateName || '')
                   .split(' ')
                   .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())

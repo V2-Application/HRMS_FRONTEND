@@ -343,6 +343,16 @@ const fullMenuList = [
         name: 'Document Generate',
         to: '/employees/document_generate',
       },
+      {
+        component: CNavItem,
+        name: 'Generate Appointment Letter',
+        to: '/employees/generate-appointment-letter',
+      },
+      {
+        component: CNavItem,
+        name: 'Employee Movement',
+        to: '/employees/employee-movement',
+      },
     ],
   },
   {
@@ -1165,6 +1175,16 @@ const fullMenuList = [
         name: 'Salary Slips',
         to: '/sldetails-view-downlasf1oad-salary-slips',
       },
+      {
+        component: CNavItem,
+        name: 'Salary Slips V2',
+        to: '/salary-slips-v2',
+      },
+      {
+        component: CNavItem,
+        name: 'Salary Slips V2 Upload',
+        to: '/salary-slips-v2-upload',
+      },
       // {
       //   component: CNavItem,
       //   name: 'Salary Recalculate',
@@ -1302,6 +1322,11 @@ const fullMenuList = [
         component: CNavItem,
         name: 'Attendance Logs',
         to: '/attendance-logs',
+      },
+      {
+        component: CNavItem,
+        name: 'RBAC Change History',
+        to: '/rbac-change-history',
       },
       // {
       //   component: CNavItem,

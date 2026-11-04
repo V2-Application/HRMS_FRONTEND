@@ -2871,38 +2871,46 @@ const TableBulkActionIcons = ({
           }
 
 
-          <Tooltip placement="top" title={'Export'}>
-            <Button
-              style={{ marginLeft: 5 }}
-              onClick={(e) => handleDownloadExcel(e, 0)}
-              loading={isApplicantAllExporting}
-            >
-              <ExportOutlined /> All Data
-            </Button>
-          </Tooltip>
+          {/* Export / Resumes / Upload are RBAC actions on the "Applicant List" submodule
+              (Add_ApplicantList_Export_Upload_RBAC_20261019.sql) */}
+          {actionsMap?.['export all']?.actionStatus && (
+            <Tooltip placement="top" title={'Export'}>
+              <Button
+                style={{ marginLeft: 5 }}
+                onClick={(e) => handleDownloadExcel(e, 0)}
+                loading={isApplicantAllExporting}
+              >
+                <ExportOutlined /> All Data
+              </Button>
+            </Tooltip>
+          )}
 
-          <Tooltip placement="top" title={'Export'}>
-            <Button
-              style={{ marginLeft: 5 }}
-              onClick={handleDownloadExcel}
-              loading={isApplicantTabExporting}
-            >
-              <ExportOutlined /> Current Tab
-            </Button>
-          </Tooltip>
+          {actionsMap?.['export current tab']?.actionStatus && (
+            <Tooltip placement="top" title={'Export'}>
+              <Button
+                style={{ marginLeft: 5 }}
+                onClick={handleDownloadExcel}
+                loading={isApplicantTabExporting}
+              >
+                <ExportOutlined /> Current Tab
+              </Button>
+            </Tooltip>
+          )}
 
-          <Tooltip placement="top" title="Download applicant resumes as ZIP">
-            <Button
-              style={{ marginLeft: 5 }}
-              onClick={() => {
-                setResumeEstimate(null)
-                setResumeDonePart({})
-                setResumeModalOpen(true)
-              }}
-            >
-              <FilePdfOutlined /> Resumes
-            </Button>
-          </Tooltip>
+          {actionsMap?.['download resumes']?.actionStatus && (
+            <Tooltip placement="top" title="Download applicant resumes as ZIP">
+              <Button
+                style={{ marginLeft: 5 }}
+                onClick={() => {
+                  setResumeEstimate(null)
+                  setResumeDonePart({})
+                  setResumeModalOpen(true)
+                }}
+              >
+                <FilePdfOutlined /> Resumes
+              </Button>
+            </Tooltip>
+          )}
 
           {isSuperAdmin && (
             <Tooltip placement="top" title="Export Reports (SuperAdmin)">
@@ -3074,11 +3082,13 @@ const TableBulkActionIcons = ({
           </Modal>
 
           {/* ✅ Upload icon – opens ApplicantBulkUpload */}
-          <Tooltip placement="top" title="Upload Applicants">
-            <Button style={{ marginLeft: 5 }} onClick={() => setimportExelModal(true)}>
-              <UploadOutlined />
-            </Button>
-          </Tooltip>
+          {actionsMap?.upload?.actionStatus && (
+            <Tooltip placement="top" title="Upload Applicants">
+              <Button style={{ marginLeft: 5 }} onClick={() => setimportExelModal(true)}>
+                <UploadOutlined />
+              </Button>
+            </Tooltip>
+          )}
         </Col>
 
         <Search

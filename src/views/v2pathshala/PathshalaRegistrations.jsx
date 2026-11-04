@@ -84,6 +84,12 @@ const PathshalaRegistrations = () => {
     { title: 'College/University', dataIndex: 'CollegeUniversity', key: 'CollegeUniversity', width: 180 },
     { title: 'Passing Year', dataIndex: 'PassingYear', key: 'PassingYear', width: 100 },
     { title: 'Learning Mode', dataIndex: 'PreferredLearningMode', key: 'PreferredLearningMode', width: 130 },
+    // Training Preferred Location. 'Mode' and 'Learning Mode' above are kept because
+    // all 330 existing rows carry them; the form no longer asks, so they are blank on
+    // anything submitted from 05-Oct-2026 onwards.
+    { title: 'Pref. State', dataIndex: 'TrainingState', key: 'TrainingState', width: 150 },
+    { title: 'Pref. City', dataIndex: 'TrainingCity', key: 'TrainingCity', width: 140 },
+    { title: 'Pref. Locality', dataIndex: 'TrainingLocality', key: 'TrainingLocality', width: 160 },
     {
       title: 'Docs',
       key: 'docs',

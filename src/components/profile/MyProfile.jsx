@@ -72,6 +72,27 @@ const validateMessages = {
   },
 }
 
+// Family / spouse display -- same rules as the edit and view pages
+const VIEW_RELATIONS = ['Father', 'Mother', 'Spouse', 'Son', 'Daughter', 'Brother', 'Sister', 'Other']
+const VIEW_SPOUSE = ['spouse', 'wife', 'husband']
+const VIEW_CHILD = ['son', 'daughter', 'child']
+const VIEW_BLANK = ['NA', 'N/A', 'N.A.', 'NONE', 'NIL', '-', 'NULL']
+const relNorm = (r) => String(r?.relation || '').trim().toLowerCase()
+// stored Wife / Husband shown as Spouse; known relations get consistent casing
+const viewRelation = (rel) => {
+  const n = String(rel || '').trim().toLowerCase()
+  if (VIEW_SPOUSE.includes(n)) return 'Spouse'
+  return VIEW_RELATIONS.find((o) => o.toLowerCase() === n) || rel
+}
+// the old form defaulted DOB to "today": a future date, or (except Son / Daughter) one within the
+// last 12 months, is treated as not entered
+const isPlaceholderDob = (row) => {
+  if (!row?.dob) return true
+  const d = dayjs(row.dob)
+  if (!d.isValid()) return true
+  return d.isAfter(dayjs(), 'day') || (!VIEW_CHILD.includes(relNorm(row)) && d.isAfter(dayjs().subtract(12, 'month'), 'day'))
+}
+
 const MyProfile = () => {
   const { theme } = useSelector((state) => state.ui)
   const role = useSelector((state) => state.auth.data?.role)
@@ -87,6 +108,22 @@ const MyProfile = () => {
   const [messageApi, contextHolder] = message.useMessage()
   const [experienceData, setExperienceData] = useState([])
   const [familyMemberdataSource, setFamilyMemberDataSource] = useState([])
+  // read-only Personal tab display: Spouse Name only when Married; children question when
+  // Married / Divorced; spouse rows hidden in the family table otherwise
+  const viewMaritalNorm = String(form.getFieldValue(['user', 'maritalStatus']) || '').trim().toLowerCase()
+  const viewIsMarried = viewMaritalNorm === 'married'
+  const viewHasChildrenOption = viewIsMarried || viewMaritalNorm.startsWith('divorc')
+  const viewChildren = (familyMemberdataSource || []).filter((r) => VIEW_CHILD.includes(relNorm(r)))
+  const viewFamilyRows = viewIsMarried || !viewMaritalNorm || viewMaritalNorm === 'none'
+    ? familyMemberdataSource
+    : (familyMemberdataSource || []).filter((r) => !VIEW_SPOUSE.includes(relNorm(r)))
+  const viewSpouseName = (() => {
+    const own = String(form.getFieldValue(['user', 'husbandName']) || '').trim()
+    if (own && !VIEW_BLANK.includes(own.toUpperCase())) return own
+    const row = (familyMemberdataSource || []).find((r) => VIEW_SPOUSE.includes(relNorm(r)))
+    const fromRow = String(row?.familyMemberName || '').trim()
+    return fromRow && !VIEW_BLANK.includes(fromRow.toUpperCase()) ? fromRow : ''
+  })()
   const [qualificationData, setQualificationData] = useState([])
   const [initiateModalOpen, setInitiateModalOpen] = useState(false)
   const [remarks, setRemarks] = useState('')
@@ -749,6 +786,11 @@ const MyProfile = () => {
   // }
 
   const handleTabChange = async (newActiveKey) => {
+    // My Profile is read-only: no mandatory checks (documents, photo, family, ...) between tabs
+    if (isReadOnly) {
+      setActiveTab(newActiveKey)
+      return
+    }
     if (newActiveKey < activeTab) {
       setActiveTab(newActiveKey)
       setTimeout(() => {
@@ -844,6 +886,11 @@ const MyProfile = () => {
   // }
 
   const handleNext = async () => {
+    // My Profile is read-only: Next never blocks on mandatory checks
+    if (isReadOnly) {
+      setActiveTab((prev) => (Number(prev) < totalTabs ? String(Number(prev) + 1) : prev))
+      return
+    }
     try {
       if (activeTab === '1') {
         const attachmentValidation = validateMandatoryAttachments()
@@ -1173,9 +1220,10 @@ const MyProfile = () => {
       }
       const apiData = cleanFields(rawApiData)
       // console.log('apiData', apiData)
-      const educationDatas = response?.data?.data?.qualificationList?.map((item) => ({
+      // unique per row: new Date() gave every row the same key, and React then repeated rows
+      const educationDatas = response?.data?.data?.qualificationList?.map((item, index) => ({
         ...item,
-        key: new Date(),
+        key: `qual-${item.id ?? item.Id ?? 'new'}-${index}`,
       }))
 
       const experienceDatas = response?.data?.data?.experienceList?.map((item) => ({
@@ -1183,9 +1231,9 @@ const MyProfile = () => {
         key: Math.random(),
       }))
 
-      const familyDatas = response?.data?.data?.familyMembersList?.map((item) => ({
+      const familyDatas = response?.data?.data?.familyMembersList?.map((item, index) => ({
         ...item,
-        key: new Date(),
+        key: `fam-${item.id ?? item.Id ?? 'new'}-${index}`,
       }))
 
       const assignLocation = response?.data?.data?.assignLocations?.map((item, index) => ({
@@ -2042,13 +2090,16 @@ const MyProfile = () => {
                     </Select>
                   </Form.Item>
 
-                  <Form.Item
-                    labelCol={{ span: 24 }}
-                    name={['user', 'husbandName']}
-                    label="Spouse Name"
-                  >
-                    <Input tabIndex={10} onBlur={handleTrimOnBlur(form, ['user', 'husbandName'])} />
-                  </Form.Item>
+                  {/* My Profile shows Spouse Name on the Personal tab, next to Marital Status */}
+                  {!isReadOnly && (
+                    <Form.Item
+                      labelCol={{ span: 24 }}
+                      name={['user', 'husbandName']}
+                      label="Spouse Name"
+                    >
+                      <Input tabIndex={10} onBlur={handleTrimOnBlur(form, ['user', 'husbandName'])} />
+                    </Form.Item>
+                  )}
 
                   <Form.Item
                     labelCol={{ span: 24 }}
@@ -2789,6 +2840,30 @@ const MyProfile = () => {
                   </Form.Item>
                 </Col>
 
+                {isReadOnly && viewIsMarried && (
+                  <Col xs={24} sm={12} md={8}>
+                    <Form.Item labelCol={{ span: 24 }} label="Spouse Name">
+                      <Input value={viewSpouseName || 'Not Specified'} readOnly />
+                    </Form.Item>
+                  </Col>
+                )}
+
+                {isReadOnly && viewHasChildrenOption && (
+                  <Col xs={24} sm={12} md={8}>
+                    <Form.Item labelCol={{ span: 24 }} label="Do you have children?">
+                      <Input value={viewChildren.length ? 'Yes' : 'No'} readOnly />
+                    </Form.Item>
+                  </Col>
+                )}
+
+                {isReadOnly && viewHasChildrenOption && viewChildren.length > 0 && (
+                  <Col xs={24} sm={12} md={8}>
+                    <Form.Item labelCol={{ span: 24 }} label="Number of Children">
+                      <Input value={String(viewChildren.length)} readOnly />
+                    </Form.Item>
+                  </Col>
+                )}
+
                 <Col xs={24} sm={12} md={8}>
                   <Form.Item
                     name={['user', 'mobile']}
@@ -2956,6 +3031,26 @@ const MyProfile = () => {
               </Row>
 
               <Form.Item labelCol={{ span: 24 }} label="Family Member Detail">
+                {isReadOnly ? (
+                  // My Profile: plain read-only view, same rules as the employee view page
+                  <Table
+                    dataSource={viewFamilyRows}
+                    className="custom-table"
+                    pagination={false}
+                    bordered
+                    columns={[
+                      { title: 'Family Member Name', dataIndex: 'familyMemberName', key: 'familyMemberName', onCell: () => ({ 'data-label': 'Family Member Name' }) },
+                      { title: 'Relation', dataIndex: 'relation', key: 'relation', onCell: () => ({ 'data-label': 'Relation' }), render: (text) => viewRelation(text) },
+                      {
+                        title: 'DOB',
+                        dataIndex: 'dob',
+                        key: 'dob',
+                        onCell: () => ({ 'data-label': 'DOB' }),
+                        render: (text, record) => (isPlaceholderDob(record) ? 'Not Specified' : dayjs(text).format('DD-MM-YYYY')),
+                      },
+                    ]}
+                  />
+                ) : (
                 <Table
                   dataSource={familyMemberdataSource}
                   className="custom-table"
@@ -3033,9 +3128,12 @@ const MyProfile = () => {
                   pagination={false}
                   bordered
                 />
-                <Button type="dashed" onClick={addRowFamilyData} style={{ marginTop: 10 }}>
-                  + Add More
-                </Button>
+                )}
+                {!isReadOnly && (
+                  <Button type="dashed" onClick={addRowFamilyData} style={{ marginTop: 10 }}>
+                    + Add More
+                  </Button>
+                )}
               </Form.Item>
             </Tabs.TabPane>
 

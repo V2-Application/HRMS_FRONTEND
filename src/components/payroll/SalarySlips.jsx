@@ -137,23 +137,8 @@ const SalarySlips = ({
   const [month, setMonth] = useState(null)
   const [isModalOpen, setIsModalOpen] = useState(false)
   const slipRef = useRef()
-  // const isYear2026OrAbove = dayjs(String(year), 'YYYY').format('YYYY') >= 2026
-  const isYear2026OrAbove = Number(year) >= 2026
 
   const { ecode, firstName, role, storeCode } = useSelector((state) => state.auth.data) || {}
-  const disabledMonths = [
-    'February',
-    'March',
-    'April',
-    'May',
-    'June',
-    'July',
-    'August',
-    'September',
-    'October',
-    'November',
-    'December',
-  ]
 
   const [salarySlipData, setSalarySlipData] = useState({})
   const [salarySlipControlPanal, setsalarySlipControlPanal] = useState(false)
@@ -254,6 +239,27 @@ const SalarySlips = ({
     'November',
     'December',
   ]
+
+  // Which months can be picked.
+  //
+  // This used to be a hand-written list of month names ("m !== 'January' && m !==
+  // 'February' && ...") that somebody had to extend every month, and it had fallen
+  // behind — on 29-Sep-2026 September was still greyed out. The copy in the export
+  // modal had also drifted a month ahead of this one.
+  //
+  // A month's salary covers the 26th-to-25th pay cycle that ENDS in that month, so a
+  // month only becomes meaningful once that cycle has closed. That is the same 26th
+  // boundary AttendanceTableView already uses for "how far ahead can you look".
+  // No date parsing here: dayjs in this file has no customParseFormat plugin, so the
+  // month name is resolved through its index in `months` above.
+  const maxSelectableMonth = dayjs().date() >= 26 ? dayjs() : dayjs().subtract(1, 'month')
+
+  const isMonthDisabled = (monthName, yearValue) => {
+    if (!yearValue) return true
+    const monthIndex = months.indexOf(monthName)
+    if (monthIndex < 0) return true
+    return dayjs().year(Number(yearValue)).month(monthIndex).isAfter(maxSelectableMonth, 'month')
+  }
 
   const formatNumber = (val) =>
     parseFloat(val || 0).toLocaleString('en-IN', {
@@ -1275,18 +1281,7 @@ const SalarySlips = ({
                 <Option
                   key={m}
                   value={m}
-                  disabled={
-                    isYear2026OrAbove &&
-                    m !== 'January' &&
-                    m !== 'February' &&
-                    m !== 'March' &&
-                    m !== 'April'&&
-                    m !== 'May' &&
-                    m !== 'June' &&
-                    m !== 'July' &&
-                     m !== 'August' 
-
-                  }
+                  disabled={isMonthDisabled(m, year)}
                 >
                   {m}
                 </Option>
@@ -1463,17 +1458,7 @@ const SalarySlips = ({
                 <Option
                   key={m}
                   value={m}
-                  disabled={
-                    Number(exportYear) >= 2026 &&
-                    m !== 'January' &&
-                    m !== 'February' &&
-                    m !== 'March' &&
-                    m !== 'April'&&
-                    m !== 'May' &&
-                     m !== 'June' &&
-                     m !== 'July' &&
-                      m !== 'August' 
-                  }
+                  disabled={isMonthDisabled(m, exportYear)}
                 >
                   {m}
                 </Option>

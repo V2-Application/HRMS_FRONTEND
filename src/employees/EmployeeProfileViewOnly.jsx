@@ -47,6 +47,7 @@ import {
 } from '../services/Services'
 import { useWatch } from 'antd/es/form/Form'
 import SalarySlips from '../components/payroll/SalarySlips'
+import SalarySlipsV2 from '../components/payroll/SalarySlipsV2'
 import MedicalCardAdmin from '../MedicalCard'
 import axiosInstance from '../services/axiosInstance'
 import axios from 'axios'
@@ -77,6 +78,27 @@ const NAPS_DESIGNATION_IDS = new Set([
   1445, 1446, 1447, 1448, 1449, 1450, 1451, 1474, 1475, 1477, 1479, 1480,
 ])
 
+// Family / spouse display -- same rules as the edit page (EmployeeProfile.jsx)
+const VIEW_RELATIONS = ['Father', 'Mother', 'Spouse', 'Son', 'Daughter', 'Brother', 'Sister', 'Other']
+const VIEW_SPOUSE = ['spouse', 'wife', 'husband']
+const VIEW_CHILD = ['son', 'daughter', 'child']
+const VIEW_BLANK = ['NA', 'N/A', 'N.A.', 'NONE', 'NIL', '-', 'NULL']
+const relNorm = (r) => String(r?.relation || '').trim().toLowerCase()
+// stored Wife / Husband shown as Spouse; known relations get consistent casing
+const viewRelation = (rel) => {
+  const n = String(rel || '').trim().toLowerCase()
+  if (VIEW_SPOUSE.includes(n)) return 'Spouse'
+  return VIEW_RELATIONS.find((o) => o.toLowerCase() === n) || rel
+}
+// the old form defaulted DOB to "today": a future date, or (except Son / Daughter) one within the
+// last 12 months, is treated as not entered
+const isPlaceholderDob = (row) => {
+  if (!row?.dob) return true
+  const d = dayjs(row.dob)
+  if (!d.isValid()) return true
+  return d.isAfter(dayjs(), 'day') || (!VIEW_CHILD.includes(relNorm(row)) && d.isAfter(dayjs().subtract(12, 'month'), 'day'))
+}
+
 const EmployeeProfile = () => {
   const locat = useLocation()
   const loc = locat.pathname
@@ -94,6 +116,22 @@ const EmployeeProfile = () => {
   const [messageApi, contextHolder] = message.useMessage()
   const [experienceData, setExperienceData] = useState([])
   const [familyMemberdataSource, setFamilyMemberDataSource] = useState([])
+  // Personal tab display, same rules as the edit page: Spouse Name only when Married; children
+  // question when Married / Divorced; spouse rows hidden in the family table otherwise
+  const viewMaritalNorm = String(form.getFieldValue(['user', 'maritalStatus']) || '').trim().toLowerCase()
+  const viewIsMarried = viewMaritalNorm === 'married'
+  const viewHasChildrenOption = viewIsMarried || viewMaritalNorm.startsWith('divorc')
+  const viewChildren = (familyMemberdataSource || []).filter((r) => VIEW_CHILD.includes(relNorm(r)))
+  const viewFamilyRows = viewIsMarried || !viewMaritalNorm || viewMaritalNorm === 'none'
+    ? familyMemberdataSource
+    : (familyMemberdataSource || []).filter((r) => !VIEW_SPOUSE.includes(relNorm(r)))
+  const viewSpouseName = (() => {
+    const own = String(form.getFieldValue(['user', 'husbandName']) || '').trim()
+    if (own && !VIEW_BLANK.includes(own.toUpperCase())) return own
+    const row = (familyMemberdataSource || []).find((r) => VIEW_SPOUSE.includes(relNorm(r)))
+    const fromRow = String(row?.familyMemberName || '').trim()
+    return fromRow && !VIEW_BLANK.includes(fromRow.toUpperCase()) ? fromRow : ''
+  })()
   const [qualificationData, setQualificationData] = useState([])
   const [initiateModalOpen, setInitiateModalOpen] = useState(false)
   const [remarks, setRemarks] = useState('')
@@ -698,9 +736,10 @@ const EmployeeProfile = () => {
         key: Math.random(),
       }))
 
-      const familyDatas = response?.data?.data?.familyMembersList?.map((item) => ({
+      // unique per row: new Date() gave every row the same key, and React then repeated rows
+      const familyDatas = response?.data?.data?.familyMembersList?.map((item, index) => ({
         ...item,
-        key: new Date(),
+        key: `fam-${item.id ?? item.Id ?? 'new'}-${index}`,
       }))
 
       const assignLocation = response?.data?.data?.assignLocations?.map((item, index) => ({
@@ -1550,13 +1589,7 @@ const EmployeeProfile = () => {
                     </Typography.Text>
                   </Form.Item>
                 </Col>
-                <Col xs={24} sm={12} md={8}>
-                  <Form.Item labelCol={{ span: 24 }} label="Spouse Name">
-                    <Typography.Text>
-                      &nbsp;&nbsp;{form.getFieldValue(['user', 'husbandName'])}
-                    </Typography.Text>
-                  </Form.Item>
-                </Col>
+                {/* Spouse Name is shown on the Personal tab, next to Marital Status */}
                 <Col xs={24} sm={12} md={8}>
                   <Form.Item labelCol={{ span: 24 }} label="Aadhar No.">
                     <Typography.Text>
@@ -1928,6 +1961,30 @@ const EmployeeProfile = () => {
                   </Form.Item>
                 </Col>
 
+                {viewIsMarried && (
+                  <Col xs={24} sm={12} md={8}>
+                    <Form.Item labelCol={{ span: 24 }} label="Spouse Name">
+                      <Typography.Text>&nbsp;&nbsp;{viewSpouseName || 'Not Specified'}</Typography.Text>
+                    </Form.Item>
+                  </Col>
+                )}
+
+                {viewHasChildrenOption && (
+                  <Col xs={24} sm={12} md={8}>
+                    <Form.Item labelCol={{ span: 24 }} label="Do you have children?">
+                      <Typography.Text>&nbsp;&nbsp;{viewChildren.length ? 'Yes' : 'No'}</Typography.Text>
+                    </Form.Item>
+                  </Col>
+                )}
+
+                {viewHasChildrenOption && viewChildren.length > 0 && (
+                  <Col xs={24} sm={12} md={8}>
+                    <Form.Item labelCol={{ span: 24 }} label="Number of Children">
+                      <Typography.Text>&nbsp;&nbsp;{viewChildren.length}</Typography.Text>
+                    </Form.Item>
+                  </Col>
+                )}
+
                 <Col xs={24} sm={12} md={8}>
                   <Form.Item labelCol={{ span: 24 }} label="Mobile">
                     <Typography.Text>
@@ -2044,7 +2101,7 @@ const EmployeeProfile = () => {
               <Form.Item labelCol={{ span: 24 }} label="Family Member Detail">
                 <Table
                   className="custom-table"
-                  dataSource={familyMemberdataSource}
+                  dataSource={viewFamilyRows}
                   columns={[
                     {
                       title: 'Family Member Name',
@@ -2058,17 +2115,17 @@ const EmployeeProfile = () => {
                       dataIndex: 'relation',
                       key: 'relation',
                       onCell: () => ({ 'data-label': 'Relation' }),
-                      render: (text) => <Typography.Text>&nbsp;&nbsp;{text}</Typography.Text>,
+                      render: (text) => <Typography.Text>&nbsp;&nbsp;{viewRelation(text)}</Typography.Text>,
                     },
                     {
                       title: 'DOB',
                       dataIndex: 'dob',
                       key: 'dob',
                       onCell: () => ({ 'data-label': 'DOB' }),
-                      render: (text) => (
+                      render: (text, record) => (
                         <Typography.Text>
                           &nbsp;&nbsp;
-                          {text ? fmtDate(text) : 'Not Specified'}
+                          {isPlaceholderDob(record) ? 'Not Specified' : fmtDate(text)}
                         </Typography.Text>
                       ),
                     },
@@ -2179,7 +2236,8 @@ const EmployeeProfile = () => {
                 <div className="salary-slip-tab">
                   <div className="salary-slip-scroll-x">
                     {/* 🔒 View-only salary slips, using the same ecode logic & props as updated component */}
-                    <SalarySlips emp_pro={true} ecodes={selectedEmpCode} empCodeReadOnly />
+                    {/* Salary Slip tab now uses Salary Slips V2 (api/SalarySlipV2, uploaded data) */}
+                    <SalarySlipsV2 emp_pro={true} ecodes={selectedEmpCode} empCodeReadOnly />
                   </div>
                 </div>
               </Tabs.TabPane>
