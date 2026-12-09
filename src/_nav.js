@@ -920,6 +920,11 @@ const fullMenuList = [
         name: 'Medical Card',
         to: '/medical-card',
       },
+      {
+        component: CNavItem,
+        name: 'Bank Verification',
+        to: '/bank-verification',
+      },
     ],
   },
   {
@@ -1284,6 +1289,11 @@ const fullMenuList = [
         component: CNavItem,
         name: 'F&F',
         to: '/fnf',
+      },
+      {
+        component: CNavItem,
+        name: 'NOC Review',
+        to: '/noc-review',
       },
     ],
   },

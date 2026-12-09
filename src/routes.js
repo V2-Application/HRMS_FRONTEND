@@ -306,6 +306,8 @@ const BvgForm = React.lazy(() => import('./BGV/BvgForm'))
 const BvgCandidateList = React.lazy(() => import('./BGV/BvgCandidateList'))
 
 const MedicalCardAdmin = React.lazy(() => import('./MedicalCard'))
+const BankVerification = React.lazy(() => import('./BankVerification'))
+const NocReview = React.lazy(() => import('./NocReview'))
 
 const routes = [
   {
@@ -1886,6 +1888,16 @@ const routes = [
     path: '/medical-card',
     name: 'Medical Cards',
     element: MedicalCardAdmin,
+  },
+  {
+    path: '/bank-verification',
+    name: 'Bank Verification',
+    element: BankVerification,
+  },
+  {
+    path: '/noc-review',
+    name: 'NOC Review',
+    element: NocReview,
   },
 ]
 

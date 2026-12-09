@@ -7,6 +7,7 @@ import { getReasonForLeaving } from '../../services/Services'
 import { useWatch } from 'antd/es/form/Form'
 
 const { TextArea } = Input
+const TERMINATION_TYPE_ID = 3 // dbo.tblResignationType: 3 = Termination
 
 function EmployeeActiveInactiveModal({
   selectedEmployeeName,
@@ -45,6 +46,10 @@ function EmployeeActiveInactiveModal({
 
     const updatedValues = {
       ...values,
+      // optional DOL: filled -> written to the employee master; blank -> existing process
+      dateOfLeaving: values.dateOfLeaving ? dayjs(values.dateOfLeaving).format('YYYY-MM-DD') : undefined,
+      // Termination -> tblResignationType 3; the reason is written in Remarks
+      resignationTypeId: values.status_reg_abs === 'termination' ? TERMINATION_TYPE_ID : undefined,
       id: id,
       index: index,
     }
@@ -100,6 +105,7 @@ function EmployeeActiveInactiveModal({
             <Radio value="resignation">Resignation</Radio>
             <Radio value="absconding">Absconding</Radio>
             <Radio value="blackList">Blacklist</Radio>
+            <Radio value="termination">Termination</Radio>
           </Radio.Group>
         </Form.Item>
 
@@ -134,6 +140,40 @@ function EmployeeActiveInactiveModal({
               <TextArea placeholder="Enter reason" rows={3} />
             </Form.Item> */}
 
+          <Col sm={24}>
+            <Form.Item
+              label="Date of Leaving (DOL)"
+              name="dateOfLeaving"
+              extra="Optional. If left blank, the Date of Leaving is worked out automatically as before."
+              rules={[
+                {
+                  validator: (_, value) => {
+                    if (!value) return Promise.resolve()
+                    if (value.isAfter(dayjs(), 'day'))
+                      return Promise.reject(new Error('Date of Leaving cannot be in the future'))
+                    if (dateOfJoining && value.isBefore(dayjs(dateOfJoining), 'day'))
+                      return Promise.reject(
+                        new Error(`Date of Leaving cannot be before the Date of Joining (${dayjs(dateOfJoining).format('DD-MMM-YYYY')})`),
+                      )
+                    return Promise.resolve()
+                  },
+                },
+              ]}
+            >
+              <DatePicker
+                style={{ width: '100%' }}
+                format="DD-MMM-YYYY"
+                placeholder="Select Date of Leaving (optional)"
+                disabledDate={(current) =>
+                  current &&
+                  (current > dayjs().endOf('day') ||
+                    (dateOfJoining && current < dayjs(dateOfJoining).startOf('day')))
+                }
+                allowClear
+              />
+            </Form.Item>
+          </Col>
+
           {status_reg_abs === 'resignation' && (
             <Col sm={24}>
               <Form.Item
@@ -167,6 +207,13 @@ function EmployeeActiveInactiveModal({
                 </Select>
                 {/* //abscondingList */}
               </Form.Item>
+            </Col>
+          )}
+          {status_reg_abs === 'termination' && (
+            <Col sm={24}>
+              <div style={{ marginBottom: 12, color: '#8c8c8c' }}>
+                Termination: write the reason for termination in Remarks below.
+              </div>
             </Col>
           )}
           {status_reg_abs === 'blackList' && (

@@ -283,23 +283,25 @@ function EmployeeActiveInactiveModalAbscond({
   // inside EmployeeActiveInactiveModalAbscond
   const handleFinish = (values) => {
     const isActive = (form.getFieldValue('status_reg_abs') || 'resignation') === 'active'
-    const leavingDateStr = values.leavingDate
-      ? dayjs(values.leavingDate).format('YYYY-MM-DD')
-      : undefined
+    // optional Date of Leaving: filled -> written to the employee master; blank -> existing process
+    const dolStr = values.dateOfLeaving ? dayjs(values.dateOfLeaving).format('YYYY-MM-DD') : undefined
 
     const updatedValues = {
       ...values,
-      leavingDate: leavingDateStr,
+      dateOfLeaving: dolStr,
+      // Termination -> tblResignationType 3 (Termination); the reason is written in Remarks
+      resignationTypeId: values.status_reg_abs === 'termination' ? 3 : undefined,
       id,
       index,
       status: isActive ? 'true' : 'false',
     }
 
     if (isActive) {
-      delete updatedValues.leavingDate
+      delete updatedValues.dateOfLeaving
       delete updatedValues.reason
       delete updatedValues.abscondingReasonId
       delete updatedValues.blackListReasonId
+      delete updatedValues.resignationTypeId
     }
 
     onSubmit(updatedValues)
@@ -363,6 +365,7 @@ function EmployeeActiveInactiveModalAbscond({
             <Radio value="resignation">Resignation</Radio>
             <Radio value="active">Active</Radio>
             <Radio value="blackList">Blacklist1</Radio>
+            <Radio value="termination">Termination</Radio>
           </Radio.Group>
         </Form.Item>
 
@@ -371,39 +374,38 @@ function EmployeeActiveInactiveModalAbscond({
          ------------------------------------------------------------- */}
         {!isActive && (
           <Row gutter={16}>
-            {/* Proposed Date of Separation */}
+            {/* Date of Leaving (optional): filled -> employee master DOL; blank -> existing process */}
             <Col xs={24} md={12}>
               <Form.Item
-                label="Proposed Date of Separation"
-                name="leavingDate"
+                label="Date of Leaving (DOL)"
+                name="dateOfLeaving"
+                extra="Optional. If left blank, the Date of Leaving is worked out automatically as before."
                 rules={[
-                  { required: true, message: 'Leaving Date is required!' },
                   {
                     validator: (_, value) => {
-                      if (!value || !comp_doj) return Promise.resolve()
-                      const doj = dayjs(comp_doj)
-                      const sixtyDaysAgo = dayjs().subtract(60, 'day')
-                      const minDate = doj.isAfter(sixtyDaysAgo) ? doj : sixtyDaysAgo
-                      if (value.isBefore(minDate, 'day')) {
+                      if (!value) return Promise.resolve()
+                      if (value.isAfter(dayjs(), 'day'))
+                        return Promise.reject(new Error('Date of Leaving cannot be in the future'))
+                      if (comp_doj && value.isBefore(dayjs(comp_doj), 'day'))
                         return Promise.reject(
-                          new Error('Date cannot be more than 60 days before DOJ or today'),
+                          new Error(`Date of Leaving cannot be before the Date of Joining (${dayjs(comp_doj).format('DD-MMM-YYYY')})`),
                         )
-                      }
-                      if (value.isAfter(dayjs(), 'day')) {
-                        return Promise.reject(new Error('Date cannot be in the future'))
-                      }
                       return Promise.resolve()
                     },
                   },
                 ]}
               >
-                <DatePicker disabled={!comp_doj} style={{ width: '100%' }} format="YYYY-MM-DD" />
+                <DatePicker
+                  style={{ width: '100%' }}
+                  format="DD-MMM-YYYY"
+                  placeholder="Select Date of Leaving (optional)"
+                  disabledDate={(current) =>
+                    current &&
+                    (current > dayjs().endOf('day') || (comp_doj && current < dayjs(comp_doj).startOf('day')))
+                  }
+                  allowClear
+                />
               </Form.Item>
-              {!comp_doj && (
-                <div style={{ color: 'red', fontSize: 12, marginTop: -8, marginBottom: 8 }}>
-                  Please update Date of Joining first.
-                </div>
-              )}
             </Col>
 
             {/* Resignation Reason */}

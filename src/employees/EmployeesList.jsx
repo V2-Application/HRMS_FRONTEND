@@ -3966,6 +3966,8 @@ const EmployeesList = () => {
     reasonid,
     abscondingReasonId,
     blackListReasonId,
+    dateOfLeaving,
+    terminationTypeId,
   ) => {
     const newFormData = new FormData()
     newFormData.append('id', id)
@@ -3979,6 +3981,8 @@ const EmployeesList = () => {
     if (!isActivatingInAbscond) {
       if (status !== 'true') {
         if (leavingDate) newFormData.append('leavingDate', leavingDate)
+        // optional Date of Leaving from the popup -> employee master DOL (blank = existing process)
+        if (dateOfLeaving) newFormData.append('dateOfLeaving', dateOfLeaving)
         if (reasonid) newFormData.append('reasonid', reasonid)
 
         if (abscondingReasonId) {
@@ -3989,6 +3993,11 @@ const EmployeesList = () => {
         if (blackListReasonId) {
           newFormData.append('blackListReasonId', blackListReasonId)
           newFormData.append('resignationTypeId', 10)
+        }
+
+        // Termination option in the popup -> tblResignationType 3 (Termination)
+        if (terminationTypeId && !abscondingReasonId && !blackListReasonId) {
+          newFormData.append('resignationTypeId', terminationTypeId)
         }
       }
     }
@@ -5094,6 +5103,8 @@ const EmployeesList = () => {
               data?.reason,
               data?.abscondingReasonId,
               data?.blackListReasonId,
+              data?.dateOfLeaving,
+              data?.resignationTypeId,
             )
             setModalVisible(false)
           } catch (e) {}
@@ -5117,6 +5128,8 @@ const EmployeesList = () => {
               data?.reason,
               data?.abscondingReasonId,
               data?.blackListReasonId,
+              data?.dateOfLeaving,
+              data?.resignationTypeId,
             )
             setModalVisibleAbscond(false)
           } catch (e) {}

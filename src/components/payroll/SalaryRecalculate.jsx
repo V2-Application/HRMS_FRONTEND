@@ -20,6 +20,7 @@ import {
 } from 'antd'
 import {
   ExportOutlined,
+  DownloadOutlined,
   EditOutlined,
   UploadOutlined,
   EyeOutlined,
@@ -33,6 +34,7 @@ import {
 import { toast, ToastContainer } from 'react-toastify'
 import { Link } from 'react-router-dom'
 import {
+  exportConsolidateSalaryReport,
   exportEmployeeMaster,
   fetchEligibleEmpForSalaryProcess,
   getAbscondingReasonList,
@@ -539,6 +541,8 @@ const SalaryRecalculate = () => {
     reasonid,
     abscondingReasonId,
     blackListReasonId,
+    dateOfLeaving,
+    terminationTypeId,
   ) => {
     const newFormData = new FormData()
     newFormData.append('id', id)
@@ -546,6 +550,8 @@ const SalaryRecalculate = () => {
     newFormData.append('remarks', remarks)
     newFormData.append('leavingDate', leavingDate)
     newFormData.append('lastUpdatedBy', ecode)
+    // optional Date of Leaving from the popup -> employee master DOL (blank = existing process)
+    if (status !== 'true' && dateOfLeaving) newFormData.append('dateOfLeaving', dateOfLeaving)
     if (reasonid) {
       newFormData.append('reasonid', reasonid)
     }
@@ -556,6 +562,10 @@ const SalaryRecalculate = () => {
     if (blackListReasonId) {
       newFormData.append('blackListReasonId', blackListReasonId)
       newFormData.append('resignationTypeId', 10)
+    }
+    // Termination option in the popup -> tblResignationType 3 (Termination)
+    if (status !== 'true' && terminationTypeId && !abscondingReasonId && !blackListReasonId) {
+      newFormData.append('resignationTypeId', terminationTypeId)
     }
 
     if (attachments.length > 0) {
@@ -759,6 +769,42 @@ const SalaryRecalculate = () => {
       setIsRecalculating(false)
       setIsStopping(false)
       recalcAbortRef.current = null
+    }
+  }
+
+  // Download the Salary Consolidate report for the month selected in the page's month picker.
+  const [isDownloadingReport, setIsDownloadingReport] = useState(false)
+  const downloadConsolidateSalaryReport = async () => {
+    const month = listCurrentMonth ? listCurrentMonth.format('MMM-YY') : null
+    try {
+      setIsDownloadingReport(true)
+      messageApi.info(`Preparing Salary Consolidate report${month ? ` for ${month}` : ''}... this can take 1-2 minutes.`)
+      const response = await exportConsolidateSalaryReport(month)
+      const blob = new Blob([response.data], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      })
+      const url = window.URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `Salary_Consolidate_Data${month ? `_${month}` : ''}.xlsx`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      window.URL.revokeObjectURL(url)
+      messageApi.success('Salary Consolidate report downloaded')
+    } catch (error) {
+      // Error body comes back as a Blob because of responseType: 'blob'.
+      let msg = 'Failed to download Salary Consolidate report'
+      try {
+        const text = await error?.response?.data?.text?.()
+        msg = (text && JSON.parse(text)?.message) || msg
+      } catch {
+        /* keep default message */
+      }
+      console.error('Salary Consolidate report download failed:', error)
+      message.error(msg)
+    } finally {
+      setIsDownloadingReport(false)
     }
   }
 
@@ -1043,6 +1089,8 @@ const SalaryRecalculate = () => {
           isRecalculating={isRecalculating}
           isStopping={isStopping}
           stopRecalc={stopRecalc}
+          downloadConsolidateSalaryReport={downloadConsolidateSalaryReport}
+          isDownloadingReport={isDownloadingReport}
         />
 
         {isMobile ? (
@@ -1137,6 +1185,8 @@ const SalaryRecalculate = () => {
             data?.reason,
             data?.abscondingReasonId,
             data?.blackListReasonId,
+            data?.dateOfLeaving,
+            data?.resignationTypeId,
           )
           setModalVisible(false)
         }}
@@ -1173,6 +1223,8 @@ const TableBulkActionIcons = ({
   isRecalculating,
   isStopping,
   stopRecalc,
+  downloadConsolidateSalaryReport,
+  isDownloadingReport,
 }) => {
   const { theme } = useSelector((state) => state.ui)
   const [isEmpUploadVisible, setIsEmpUploadVisible] = useState(false)
@@ -1404,6 +1456,18 @@ const TableBulkActionIcons = ({
               </Popconfirm>
             </Tooltip>
           )}
+
+          {/* Salary Consolidate report for the month in the picker - download after the salary run */}
+          <Tooltip placement="top" title="Download Salary Consolidate Report">
+            <Button
+              icon={<DownloadOutlined />}
+              loading={isDownloadingReport}
+              disabled={isRecalculating}
+              onClick={downloadConsolidateSalaryReport}
+            >
+              {!isMobile && 'Salary Report'}
+            </Button>
+          </Tooltip>
 
           <Button icon={<UploadOutlined />} onClick={() => setIsUploaderOpen(true)} />
 

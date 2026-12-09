@@ -1760,6 +1760,10 @@ const MyProfile = () => {
   }
 
   const handleRemoveAttachment = async (value, file) => {
+    // A file picked but not submitted yet has no document id: nothing to delete on the
+    // server. Never call delete with only cId — that soft-deletes every document.
+    if (!file?.id) return
+
     const requestBody = {
       id: Number(file?.id),
       cId: Number(file?.candidateId),

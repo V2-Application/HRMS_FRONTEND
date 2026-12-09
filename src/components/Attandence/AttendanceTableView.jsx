@@ -1028,6 +1028,9 @@ const AttendanceTableView = ({ actionsMap = {} }) => {
   const [uploadList, setUploadList] = useState([])
   const [capturedPhoto, setCapturedPhoto] = useState(null)
   const [submittingClock, setSubmittingClock] = useState(false)
+  // 24-Nov-2026: remark is mandatory on Clock In / Clock Out (3-500 characters)
+  const [clockRemarks, setClockRemarks] = useState('')
+  const clockRemarksOk = clockRemarks.trim().length >= 3 && clockRemarks.trim().length <= 500
   const videoRef = useRef(null)
   const streamRef = useRef(null)
   const [cameraError, setCameraError] = useState('')
@@ -1084,6 +1087,7 @@ const AttendanceTableView = ({ actionsMap = {} }) => {
     setCapturedPhoto(null)
     setUploadList([])
     setCameraError('')
+    setClockRemarks('')
 
     setTimeout(async () => {
       try {
@@ -1159,6 +1163,10 @@ const AttendanceTableView = ({ actionsMap = {} }) => {
       message.error('Attach exactly one proof: either a live photo OR a single file.')
       return
     }
+    if (!clockRemarksOk) {
+      message.error('Remarks are required (at least 3 characters).')
+      return
+    }
 
     const isIn = clockModalType === 'in'
     try {
@@ -1201,6 +1209,7 @@ const AttendanceTableView = ({ actionsMap = {} }) => {
       form.append('Lon', String(longitude))
       form.append('Device', ip || 'browser')
       form.append('Address', address)
+      form.append('Remarks', clockRemarks.trim())
 
       let fileToSend = null
       if (capturedPhoto) fileToSend = capturedPhoto
@@ -2413,7 +2422,7 @@ const AttendanceTableView = ({ actionsMap = {} }) => {
             onClick={submitClock}
             loading={submittingClock}
             icon={<InfoCircleOutlined />}
-            disabled={!isExactlyOneAttachment || submittingClock}
+            disabled={!isExactlyOneAttachment || !clockRemarksOk || submittingClock}
           >
             Submit
           </Button>,
@@ -2534,6 +2543,31 @@ const AttendanceTableView = ({ actionsMap = {} }) => {
                   </Text>
                 </div>
               )}
+            </div>
+          </div>
+
+          <div>
+            <div style={{ marginBottom: 6, fontWeight: 600 }}>
+              Remarks <span style={{ color: 'red' }}>*</span>
+            </div>
+            <Input.TextArea
+              value={clockRemarks}
+              onChange={(e) => setClockRemarks(e.target.value)}
+              placeholder={`Reason / remarks for this ${clockModalType === 'in' ? 'Clock In' : 'Clock Out'} (required)`}
+              autoSize={{ minRows: 2, maxRows: 5 }}
+              maxLength={500}
+              disabled={submittingClock}
+              status={clockRemarks && !clockRemarksOk ? 'error' : ''}
+            />
+            <div
+              style={{
+                marginTop: 4,
+                fontSize: 12,
+                color: clockRemarksOk ? '#999' : '#ff4d4f',
+              }}
+            >
+              {clockRemarks.trim().length}/500
+              {!clockRemarksOk && ' — Remarks are required (at least 3 characters).'}
             </div>
           </div>
         </div>

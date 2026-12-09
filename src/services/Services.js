@@ -159,6 +159,17 @@ export const exportEmployeeMaster = async ({ isActive, allEmployee, companyId })
   }
 }
 
+// Salary Consolidate report (same as the MIS "Salary_Consolidate_Data" file). month like 'Nov-26'.
+// The proc takes ~1-2 min, so no client timeout.
+export const exportConsolidateSalaryReport = async (month) => {
+  return axiosInstance.get('/api/View/ExportConsolidateSalaryToExcel', {
+    params: month ? { salaryMonth: month } : {},
+    headers: { Accept: '*/*' },
+    responseType: 'blob',
+    timeout: 0,
+  })
+}
+
 export const exportEmpAttendanceFormatToExcel = async () => {
   try {
     const response = await axiosInstance.get(`/api/View/GetEmpAttendanceFormat?asExcel=${true}`, {
@@ -3964,6 +3975,18 @@ export const uploadDesignationsExcel = async (file) => {
 
 // ---- Employee Movement (/employees/employee-movement) --------------------------------
 // Location / Department / RM / Designation change requests with step-wise approvals.
+// What the caller may do on the page (canSeeAll = HR / admin, ownOnly = plain Employee role).
+export const getEmployeeMovementMe = async () => {
+  const res = await axiosInstance.get('/api/EmployeeMovement/Me')
+  return res.data
+}
+
+// Date-range report (IT Superadmin / "Movement Report" right). dateType: raised | effective
+export const getEmployeeMovementReport = async (from, to, dateType = 'raised') => {
+  const res = await axiosInstance.get('/api/EmployeeMovement/Report', { params: { from, to, dateType } })
+  return res.data
+}
+
 export const getEmployeeMovementPreview = async (ecode) => {
   const res = await axiosInstance.get('/api/EmployeeMovement/Preview', { params: { ecode } })
   return res.data
@@ -4026,7 +4049,8 @@ export const getDepartmentHods = async () => {
   return res.data
 }
 
-export const setDepartmentHod = async (departmentId, hodEcode) => {
-  const res = await axiosInstance.post('/api/EmployeeMovement/DepartmentHod', { departmentId, hodEcode })
+// slot 1 (default) = HOD 1; 2 / 3 = extra HODs (HR department only)
+export const setDepartmentHod = async (departmentId, hodEcode, slot = 1) => {
+  const res = await axiosInstance.post('/api/EmployeeMovement/DepartmentHod', { departmentId, hodEcode, slot })
   return res.data
 }

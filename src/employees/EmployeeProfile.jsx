@@ -103,6 +103,13 @@ const EmployeeProfile = () => {
   const { employeeId, isStore, ecode } = useSelector((state) => state?.auth?.data ?? {})
   const { pathname, state = {} } = useLocation()
   const isEmployeeUpdateRoute = pathname.includes('/employee/update')
+  // IT Superadmin may edit every field on the employee master edit screen (01-Dec-2026):
+  // Joining Date (any date) and Company are unlocked for this role only.
+  // Emp. Code stays read-only for everyone.
+  const isItSuperAdmin =
+    String(role || '')
+      .replace(/\s+/g, '')
+      .toLowerCase() === 'itsuperadmin'
   const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
   // Profile-update screens where Store HR is allowed to change Location:
   //   /employee/add_new/:id   candidate profile, opened from the Candidate list
@@ -115,7 +122,7 @@ const EmployeeProfile = () => {
   // Joining date is editable on the candidate / joining screens, restricted to a
   // +/-3 day window around today. On employee master edit it stays read-only --
   // back-dated corrections there go through the employee master uploader.
-  const isJoiningDateEditable = !isEmployeeUpdateRoute
+  const isJoiningDateEditable = !isEmployeeUpdateRoute || isItSuperAdmin
   // const { furtherParts = [] } = state || {}
   const navigate = useNavigate()
   const [imageValue, setImageValue] = useState([])
@@ -1867,6 +1874,10 @@ const EmployeeProfile = () => {
   }
 
   const handleRemoveAttachment = async (value, file) => {
+    // Never call delete without the document's own id: with only cId the
+    // procedure soft-deletes every document of the candidate.
+    if (!file?.id) return
+
     const requestBody = {
       id: Number(file?.id),
       cId: Number(file?.candidateId),
@@ -2452,10 +2463,13 @@ const EmployeeProfile = () => {
                                 cancelText: 'Cancel',
                                 okButtonProps: { danger: true },
                                 onOk: () => {
-                                  // EITHER let Upload remove:
-                                  // resolve(true)
-
-                                  // OR do it yourself and prevent Upload from removing:
+                                  // A file picked but not submitted yet has no document id:
+                                  // just drop it from the list. Saved files are deleted on the
+                                  // server and the list is re-fetched.
+                                  if (!file?.id) {
+                                    resolve(true)
+                                    return
+                                  }
                                   handleRemoveAttachment(attachment.value, file)
                                   resolve(false)
                                 },
@@ -2947,8 +2961,10 @@ const EmployeeProfile = () => {
                         // Editable on the candidate / joining screens only (see
                         // isJoiningDateEditable); read-only on employee master edit.
                         disabled={!isJoiningDateEditable}
-                        // Only 3 days back and 3 days ahead of today may be picked.
+                        // Only 3 days back and 3 days ahead of today may be picked
+                        // (IT Superadmin: any date).
                         disabledDate={(current) => {
+                          if (isItSuperAdmin) return false
                           const today = dayjs().startOf('day')
                           return current < today.subtract(3, 'day') || current > today.add(3, 'day')
                         }}
@@ -3203,7 +3219,7 @@ const EmployeeProfile = () => {
                         showSearch
                         optionFilterProp="children"
                         tabIndex={26}
-                        disabled={pathname.includes('/employee/update')}
+                        disabled={pathname.includes('/employee/update') && !isItSuperAdmin}
                       >
                         <Select.Option value="none" data-id={null}>
                           Select Company

@@ -650,6 +650,7 @@ const ManagerEmpLeaveList = () => {
   const [stDate, setStDate] = useState(null)
   const [edDate, setEdDate] = useState(null)
   const [locationId, setLocationId] = useState(null)
+  const [listLoading, setListLoading] = useState(true)
 
   const { employeeId } = useSelector((state) => state?.auth?.data)
 
@@ -777,6 +778,8 @@ const ManagerEmpLeaveList = () => {
       }
     } catch (error) {
       console.error('api error: ', error)
+    } finally {
+      setListLoading(false)
     }
   }
 
@@ -938,7 +941,9 @@ const ManagerEmpLeaveList = () => {
             ))}
           </Row>
         ) : (
-          <div style={{ textAlign: 'center', padding: '1rem' }}>No Data</div>
+          <div style={{ textAlign: 'center', padding: '1rem' }}>
+            {listLoading ? 'Loading leave requests...' : 'No Data'}
+          </div>
         )}
       </div>
 

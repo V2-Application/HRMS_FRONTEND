@@ -98,6 +98,10 @@ const EmployeeAddNew = () => {
   const [imageValue, setImageValue] = useState([])
   const [loading, setLoading] = useState(false)
   const params = useParams()
+  // 19-Nov-2026: Spouse Name (if married) and Father / Mother / Spouse DOB are mandatory for
+  // NEW candidates only. Existing candidates (opened with an id) keep the old behaviour.
+  const isNewEntry = !params.id
+  const defaultFamilyDob = () => (isNewEntry ? null : dayjs().format('YYYY-MM-DDTHH:mm:ss'))
   const [form] = Form.useForm()
   const [messageApi, contextHolder] = message.useMessage()
   const [experienceData, setExperienceData] = useState([])
@@ -154,6 +158,8 @@ const EmployeeAddNew = () => {
   const esicApplicable = useWatch(['user', 'ESICApplicable'], form)
   const isDifferentlyAbled = useWatch(['user', 'differentlyAbled'], form)
   const differentlyAbledReason = useWatch(['user', 'differentlyAbledReason'], form)
+  // Company 3 = PT (part-time): joins without any BGT seat condition (backend skips the check too)
+  const isPartTime = Number(useWatch(['user', 'CompanyId'], form)) === 3
   // Watch values of contributing fields
   const watch_basicSalary = Form.useWatch(['user', 'basicSalary'], form)
   const watch_cca = Form.useWatch(['user', 'cca'], form)
@@ -1299,7 +1305,7 @@ const EmployeeAddNew = () => {
           key: `father${Date.now()}`,
           familyMemberName: fatherName,
           relation: 'Father',
-          dob: dayjs().format('YYYY-MM-DDTHH:mm:ss'),
+          dob: defaultFamilyDob(), // new entries: candidate must enter it
         })
       }
 
@@ -1320,7 +1326,7 @@ const EmployeeAddNew = () => {
           key: `mother${Date.now()}`,
           familyMemberName: motherName,
           relation: 'Mother',
-          dob: dayjs().format('YYYY-MM-DDTHH:mm:ss'),
+          dob: defaultFamilyDob(), // new entries: candidate must enter it
         })
       }
 
@@ -1335,7 +1341,7 @@ const EmployeeAddNew = () => {
           key: `spouse${Date.now()}`,
           familyMemberName: spouseName,
           relation: spouseRelation,
-          dob: dayjs().format('YYYY-MM-DDTHH:mm:ss'),
+          dob: defaultFamilyDob(), // new entries: candidate must enter it
         })
       }
 
@@ -2864,15 +2870,35 @@ const EmployeeAddNew = () => {
 
   // Validate Family Members Table
   const validateFamilyMembersData = () => {
-    // If no family member entries, that's okay
-    if (!familyMemberdataSource || familyMemberdataSource.length === 0) {
-      return {
-        isValid: true,
-      }
+    const rows = familyMemberdataSource || []
+    const user = form.getFieldValue('user') || {}
+    const rel = (m) => (m.relation || '').trim().toLowerCase()
+    // A DOB of today is the old auto-filled placeholder, never a parent's / spouse's real DOB.
+    const realDob = (m) => m?.dob && dayjs(m.dob).isValid() && !dayjs(m.dob).isSame(dayjs(), 'day')
+
+    // Father's and Mother's DOB are mandatory (their names are mandatory on the General tab).
+    if (isNewEntry) for (const [relation, label] of [['father', "Father's"], ['mother', "Mother's"]]) {
+      const m = rows.find((r) => rel(r) === relation)
+      if (!m) return { isValid: false, message: `Add ${label.replace("'s", '')} in Family Members with DOB.` }
+      if (!realDob(m)) return { isValid: false, message: `Enter ${label} DOB in Family Members.` }
+      // also catches the old placeholder (the day the form was filled)
+      if (user.dob && dayjs(user.dob).isValid() && !dayjs(m.dob).isBefore(dayjs(user.dob), 'day'))
+        return { isValid: false, message: `${label} DOB must be before the candidate's DOB -- please correct it in Family Members.` }
     }
 
-    // If there are family member entries, validate that they're complete
-    const invalidEntries = familyMemberdataSource.filter(
+    // Married -> spouse name (General tab) and spouse DOB are mandatory.
+    if (isNewEntry && user.maritalStatus === 'married') {
+      if (!(user.husbandName || '').trim())
+        return { isValid: false, message: 'Marital status is Married -- enter Spouse Name on the General tab.' }
+      const s = rows.find((r) => ['husband', 'wife', 'spouse'].includes(rel(r)))
+      if (!s) return { isValid: false, message: 'Add Spouse in Family Members with DOB.' }
+      if (!realDob(s)) return { isValid: false, message: "Enter Spouse's DOB in Family Members." }
+      if (dayjs(s.dob).isAfter(dayjs().subtract(18, 'year'), 'day'))
+        return { isValid: false, message: "Spouse's DOB looks wrong (under 18) -- please correct it in Family Members." }
+    }
+
+    // Every row must be complete
+    const invalidEntries = rows.filter(
       (member) =>
         !member.familyMemberName ||
         !member.relation ||
@@ -3423,7 +3449,7 @@ const EmployeeAddNew = () => {
         key: `family_${Date.now()}_${Math.random()}`, // Unique key
         familyMemberName: '',
         relation: '',
-        dob: dayjs().format('YYYY-MM-DDTHH:mm:ss'),
+        dob: defaultFamilyDob(), // new entries: candidate must enter it
       },
     ])
   }
@@ -3530,7 +3556,7 @@ const EmployeeAddNew = () => {
         key: `${relation.toLowerCase()}_${Date.now()}`,
         familyMemberName: name,
         relation: relation,
-        dob: dayjs().format('YYYY-MM-DDTHH:mm:ss'),
+        dob: defaultFamilyDob(), // new entries: candidate must enter it
       }
       updatedFamilyMembers.push(newMember)
       // console.log(`Added ${relation}:`, newMember)
@@ -4318,6 +4344,15 @@ const EmployeeAddNew = () => {
                     labelCol={{ span: 24 }}
                     name={['user', 'husbandName']}
                     label="Spouse Name"
+                    dependencies={[['user', 'maritalStatus']]}
+                    rules={[
+                      ({ getFieldValue }) => ({
+                        validator: (_, value) =>
+                          isNewEntry && getFieldValue(['user', 'maritalStatus']) === 'married' && !(value || '').trim()
+                            ? Promise.reject(new Error('Spouse name is required for married candidates'))
+                            : Promise.resolve(),
+                      }),
+                    ]}
                   >
                     <Input tabIndex={10} onBlur={handleTrimOnBlur(form, ['user', 'husbandName'])} />
                   </Form.Item>
@@ -4791,6 +4826,7 @@ const EmployeeAddNew = () => {
                 </Col>
 
                 {!pathname.includes('/candidate-form') &&
+                  !isPartTime &&
                   seatAvailability &&
                   !seatAvailability.isAvailable && (
                     <Col xs={24}>
@@ -5497,7 +5533,15 @@ const EmployeeAddNew = () => {
                     labelCol={{ span: 24 }}
                     name={['user', 'maritalStatus']}
                     label="Marital Status"
-                    rules={[{ required: true, message: 'Marital status is required' }]}
+                    rules={[
+                      { required: true, message: 'Marital status is required' },
+                      {
+                        validator: (_, value) =>
+                          isNewEntry && value === 'none'
+                            ? Promise.reject(new Error('Marital status is required'))
+                            : Promise.resolve(),
+                      },
+                    ]}
                   >
                     {/* <Input /> */}
                     <Select>

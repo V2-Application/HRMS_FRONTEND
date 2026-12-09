@@ -79,8 +79,10 @@ export default function FNFUploader({ isVisible, setIsVisible, refreshData }) {
     } catch (err) {
       let errMsg
 
-      if (err?.response?.data?.message?.includes('bulk upload error')) {
-        errMsg = err?.response?.data?.error
+      if (err?.response?.data?.message?.toLowerCase().includes('upload error') && err?.response?.data?.error) {
+        errMsg = err.response.data.message.includes(err.response.data.error)
+          ? err.response.data.message
+          : `${err.response.data.message}: ${err.response.data.error}`
       } else {
         errMsg = err?.response?.data?.message || 'Error uploading file.'
       }

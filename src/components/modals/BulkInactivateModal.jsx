@@ -35,6 +35,38 @@ const CHECKLIST_ITEMS = [
   { masterId: 6, label: 'Resignation Processed in V2parivar' },
 ]
 
+// A Date of Leaving cell from the sheet -> 'YYYY-MM-DD' (null when unreadable).
+// Accepts real Excel dates (serial numbers) and text DD-MM-YYYY, DD/MM/YYYY, DD.MM.YYYY or YYYY-MM-DD.
+const readSheetDate = (v) => {
+  const pad = (n) => String(n).padStart(2, '0')
+  const ok = (y, m, d) => {
+    const s = `${y}-${pad(m)}-${pad(d)}`
+    return dayjs(s).isValid() && dayjs(s).format('YYYY-MM-DD') === s ? s : null
+  }
+  if (typeof v === 'number') {
+    const p = XLSX.SSF.parse_date_code(v)
+    return p ? ok(p.y, p.m, p.d) : null
+  }
+  const t = String(v).trim()
+  let m = t.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/)
+  if (m) return ok(+m[3], +m[2], +m[1])
+  m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/)
+  if (m) return ok(+m[1], +m[2], +m[3])
+  return null
+}
+
+const downloadBulkInactivateSample = () => {
+  const ws = XLSX.utils.aoa_to_sheet([
+    ['Ecode', 'Date of Leaving (DD-MM-YYYY, optional)'],
+    ['V12345', '15-11-2026'],
+    ['V67890', ''],
+  ])
+  ws['!cols'] = [{ wch: 14 }, { wch: 40 }]
+  const wb = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(wb, ws, 'Bulk Inactivate')
+  XLSX.writeFile(wb, 'Bulk_Inactivate_Sample.xlsx')
+}
+
 const BulkInactivateModal = ({
   open,
   onClose,
@@ -49,6 +81,8 @@ const BulkInactivateModal = ({
   const [manualEcodes, setManualEcodes] = useState('')
   const [excelEcodes, setExcelEcodes] = useState([])
   const [excelFile, setExcelFile] = useState(null)
+  const [excelDols, setExcelDols] = useState({}) // { ecode: 'YYYY-MM-DD' } from sheet column B
+  const [excelDolErrors, setExcelDolErrors] = useState([])
   const [attachment, setAttachment] = useState(null)
   const [checklist, setChecklist] = useState(
     CHECKLIST_ITEMS.reduce((acc, c) => ({ ...acc, [c.masterId]: false }), {}),
@@ -70,6 +104,8 @@ const BulkInactivateModal = ({
       setManualEcodes('')
       setExcelEcodes([])
       setExcelFile(null)
+      setExcelDols({})
+      setExcelDolErrors([])
       setAttachment(null)
       setChecklist(
         CHECKLIST_ITEMS.reduce((acc, c) => ({ ...acc, [c.masterId]: false }), {}),
@@ -84,7 +120,7 @@ const BulkInactivateModal = ({
         const data = new Uint8Array(e.target.result)
         const wb = XLSX.read(data, { type: 'array' })
         const ws = wb.Sheets[wb.SheetNames[0]]
-        const rows = XLSX.utils.sheet_to_json(ws, { header: 1 })
+        const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true })
         const ecodes = rows
           .slice(1)
           .map((r) => (r && r[0] != null ? String(r[0]).trim() : ''))
@@ -92,6 +128,20 @@ const BulkInactivateModal = ({
         if (ecodes.length === 0) {
           message.warning('No Ecodes found in the uploaded file (column A from row 2).')
         }
+        // column B (optional): Date of Leaving per employee
+        const dols = {}
+        const dolErrs = []
+        rows.slice(1).forEach((r, i) => {
+          const ec = r && r[0] != null ? String(r[0]).trim() : ''
+          if (!ec || r[1] === undefined || r[1] === null || String(r[1]).trim() === '') return
+          const iso = readSheetDate(r[1])
+          if (!iso) dolErrs.push(`Row ${i + 2} (${ec}): "${r[1]}" is not a valid date (use DD-MM-YYYY)`)
+          else if (dayjs(iso).isAfter(dayjs(), 'day')) dolErrs.push(`Row ${i + 2} (${ec}): ${dayjs(iso).format('DD-MM-YYYY')} is in the future`)
+          else dols[ec] = iso
+        })
+        setExcelDols(dols)
+        setExcelDolErrors(dolErrs)
+        if (dolErrs.length) message.error(`${dolErrs.length} Date of Leaving value(s) need fixing -- see below the upload.`)
         setExcelEcodes(ecodes)
         setExcelFile(file)
       } catch (err) {
@@ -124,6 +174,10 @@ const BulkInactivateModal = ({
         message.error('Attachment is mandatory.')
         return
       }
+      if (excelDolErrors.length) {
+        message.error('Fix the Date of Leaving values in the Excel and upload it again.')
+        return
+      }
 
       const fd = new FormData()
       fd.append('EcodesCsv', allEcodes.join(','))
@@ -131,6 +185,8 @@ const BulkInactivateModal = ({
       if (values.abscondingReasonId) fd.append('AbscondingReasonId', values.abscondingReasonId)
       if (values.blackListReasonId) fd.append('BlackListReasonId', values.blackListReasonId)
       if (values.leavingDate) fd.append('LeavingDate', values.leavingDate.toISOString())
+      // per-employee Date of Leaving from the sheet (blank rows keep the existing process)
+      if (Object.keys(excelDols).length) fd.append('DolByEcodeJson', JSON.stringify(excelDols))
       fd.append('Remarks', values.remarks)
       if (auth.employeeId) fd.append('LastUpdatedBy', auth.employeeId)
 
@@ -207,21 +263,46 @@ const BulkInactivateModal = ({
           />
         </Form.Item>
 
-        <Form.Item label="Or upload an Excel of Ecodes (column A, header in row 1)">
-          <Upload
-            beforeUpload={handleExcelFile}
-            maxCount={1}
-            accept=".xlsx,.xls,.csv"
-            onRemove={() => {
-              setExcelFile(null)
-              setExcelEcodes([])
-            }}
-            fileList={excelFile ? [{ uid: '-1', name: excelFile.name, status: 'done' }] : []}
-          >
-            <Button icon={<UploadOutlined />}>Upload Ecode file</Button>
-          </Upload>
+        <Form.Item
+          label="Or upload an Excel: column A = Ecode, column B = Date of Leaving (optional), header in row 1"
+          extra="Date of Leaving filled -> saved as that employee's Date of Leaving. Left blank -> worked out automatically as before. Use DD-MM-YYYY; it cannot be in the future or before the Date of Joining."
+        >
+          <Space wrap>
+            <Upload
+              beforeUpload={handleExcelFile}
+              maxCount={1}
+              accept=".xlsx,.xls,.csv"
+              onRemove={() => {
+                setExcelFile(null)
+                setExcelEcodes([])
+                setExcelDols({})
+                setExcelDolErrors([])
+              }}
+              fileList={excelFile ? [{ uid: '-1', name: excelFile.name, status: 'done' }] : []}
+            >
+              <Button icon={<UploadOutlined />}>Upload Ecode file</Button>
+            </Upload>
+            <Button type="link" onClick={downloadBulkInactivateSample} style={{ paddingLeft: 0 }}>
+              Download sample
+            </Button>
+          </Space>
           {excelEcodes.length > 0 && (
-            <Text type="secondary">{excelEcodes.length} Ecodes loaded from file.</Text>
+            <div>
+              <Text type="secondary">
+                {excelEcodes.length} Ecodes loaded from file
+                {Object.keys(excelDols).length > 0 && ` -- ${Object.keys(excelDols).length} with a Date of Leaving`}.
+              </Text>
+            </div>
+          )}
+          {excelDolErrors.length > 0 && (
+            <div style={{ marginTop: 6 }}>
+              {excelDolErrors.slice(0, 10).map((e) => (
+                <div key={e}>
+                  <Text type="danger">{e}</Text>
+                </div>
+              ))}
+              {excelDolErrors.length > 10 && <Text type="danger">…and {excelDolErrors.length - 10} more</Text>}
+            </div>
           )}
         </Form.Item>
 
@@ -246,6 +327,7 @@ const BulkInactivateModal = ({
         <Form.Item
           name="leavingDate"
           label="Last Working Date"
+          extra="Used only for employees with no Date of Leaving in the Excel, when the automatic date cannot be worked out."
           rules={[{ required: true, message: 'Pick last working date' }]}
         >
           <DatePicker style={{ width: '100%' }} format="DD-MM-YYYY" />
