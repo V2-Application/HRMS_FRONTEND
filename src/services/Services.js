@@ -114,7 +114,7 @@ export const AttendanceRegularization = async (formData) => {
   }
 }
 
-export const exportAttendance = async (requestBody) => {
+export const exportAttendance = async (requestBody, signal) => {
   try {
     const response = await axiosInstance.post(
       'api/EmpAttendance/DownloadMonthlyAttendanceExcel',
@@ -125,12 +125,15 @@ export const exportAttendance = async (requestBody) => {
           Accept: '*',
         },
         responseType: 'blob',
+        signal,
       },
     )
 
     return response
   } catch (error) {
     console.error('Error exporting attendance:', error)
+    // Rethrow so the caller can distinguish a user-initiated "Stop" (abort) from a real failure.
+    throw error
   }
 }
 
@@ -154,6 +157,17 @@ export const exportEmployeeMaster = async ({ isActive, allEmployee, companyId })
     console.error('Error exporting employee master:', error)
     throw error // rethrow if you want to handle it in calling function
   }
+}
+
+// Salary Consolidate report (same as the MIS "Salary_Consolidate_Data" file). month like 'Nov-26'.
+// The proc takes ~1-2 min, so no client timeout.
+export const exportConsolidateSalaryReport = async (month) => {
+  return axiosInstance.get('/api/View/ExportConsolidateSalaryToExcel', {
+    params: month ? { salaryMonth: month } : {},
+    headers: { Accept: '*/*' },
+    responseType: 'blob',
+    timeout: 0,
+  })
 }
 
 export const exportEmpAttendanceFormatToExcel = async () => {
@@ -217,6 +231,380 @@ export const getMappedDesignations = async (departmentId, s1, s2, s3) => {
   if (s3) params.subDepartmentId3 = s3
   const res = await axiosInstance.get('/api/DeptDesignationMap/GetDesignations', { params })
   return res.data
+}
+
+// "Freeze the budget" — is there an unfilled BGT seat for this Store + Department +
+// Sub-Department(1/2/3) + Designation? Used on the Candidate form both while the user is
+// selecting these fields and (again, server-side) on submit.
+export const checkCandidateSeatAvailability = async ({
+  locationId,
+  departmentId,
+  subDepartmentId1,
+  subDepartmentId2,
+  subDepartmentId3,
+  designationId,
+  salary,
+  excludeCandidateId,
+} = {}) => {
+  const res = await axiosInstance.get('/api/Candidate/CheckSeatAvailability', {
+    params: {
+      locationId,
+      departmentId,
+      subDepartmentId1: subDepartmentId1 || undefined,
+      subDepartmentId2: subDepartmentId2 || undefined,
+      subDepartmentId3: subDepartmentId3 || undefined,
+      designationId,
+      salary: salary || undefined,
+      excludeCandidateId: excludeCandidateId || undefined,
+    },
+  })
+  return res.data
+}
+
+// ---- Punch location (device/store each punch was recorded at) — dev-only, reads prod ATTLOG ----
+export const getPunchLocations = async (ecode, date) => {
+  const res = await axiosInstance.get('/api/PunchLocation/ByEcodeDate', {
+    params: { ecode, date },
+  })
+  return res.data
+}
+
+// ---- Biomax Attendance Device Location -> ST Code mapping ----
+export const getBiomaxAttendanceLocationMappings = async () => {
+  const res = await axiosInstance.get('/api/BiomaxAttendanceLocationMap/GetAll')
+  return res.data
+}
+
+export const uploadBiomaxAttendanceLocationMap = async (file, uploadedBy = '') => {
+  const fd = new FormData()
+  fd.append('file', file)
+  const res = await axiosInstance.post(
+    `/api/BiomaxAttendanceLocationMap/Upload?uploadedBy=${encodeURIComponent(uploadedBy)}`,
+    fd,
+    { headers: { 'Content-Type': 'multipart/form-data' } },
+  )
+  return res.data
+}
+
+export const addBiomaxAttendanceLocationMap = async (payload) => {
+  const res = await axiosInstance.post('/api/BiomaxAttendanceLocationMap/Add', payload)
+  return res.data
+}
+
+export const updateBiomaxAttendanceLocationMap = async (payload) => {
+  const res = await axiosInstance.post('/api/BiomaxAttendanceLocationMap/Update', payload)
+  return res.data
+}
+
+export const deleteBiomaxAttendanceLocationMap = async (id) => {
+  const res = await axiosInstance.post(`/api/BiomaxAttendanceLocationMap/Delete?id=${id}`)
+  return res.data
+}
+
+export const downloadBiomaxAttendanceLocationMapTemplate = async () => {
+  return axiosInstance.get('/api/BiomaxAttendanceLocationMap/DownloadTemplate', {
+    responseType: 'blob',
+    headers: { Accept: '*/*' },
+  })
+}
+
+export const exportBiomaxAttendanceLocationMap = async () => {
+  return axiosInstance.get('/api/BiomaxAttendanceLocationMap/Export', {
+    responseType: 'blob',
+    headers: { Accept: '*/*' },
+  })
+}
+
+// ---- Leave Closing Balance uploader (EmpLeaveClosingBalance) — IT Superadmin only ----
+export const getLeaveClosingBalances = async ({
+  page = 1,
+  pageSize = 50,
+  search = '',
+  month = '',
+} = {}) => {
+  const params = new URLSearchParams({ page, pageSize })
+  if (search) params.append('search', search)
+  if (month) params.append('month', month)
+  const res = await axiosInstance.get(`/api/LeaveClosingBalance/GetAll?${params.toString()}`)
+  return res.data
+}
+
+export const getLeaveClosingBalanceMonths = async () => {
+  const res = await axiosInstance.get('/api/LeaveClosingBalance/GetMonths')
+  return res.data
+}
+
+export const uploadLeaveClosingBalance = async (file) => {
+  const fd = new FormData()
+  fd.append('file', file)
+  const res = await axiosInstance.post('/api/LeaveClosingBalance/Upload', fd, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  })
+  return res.data
+}
+
+export const downloadLeaveClosingBalanceTemplate = async () => {
+  return axiosInstance.get('/api/LeaveClosingBalance/DownloadTemplate', {
+    responseType: 'blob',
+    headers: { Accept: '*/*' },
+  })
+}
+
+export const exportLeaveClosingBalance = async ({ search = '', month = '' } = {}) => {
+  const params = new URLSearchParams()
+  if (search) params.append('search', search)
+  if (month) params.append('month', month)
+  return axiosInstance.get(`/api/LeaveClosingBalance/Export?${params.toString()}`, {
+    responseType: 'blob',
+    headers: { Accept: '*/*' },
+  })
+}
+
+// ---- Official Visit (apply / manager approval / IT Superadmin admin list+uploader+export) ----
+export const getOfficialVisitStores = async () => {
+  const res = await axiosInstance.get('/api/OfficialVisit/stores')
+  return res.data
+}
+
+export const applyOfficialVisit = async (payload) => {
+  const res = await axiosInstance.post('/api/OfficialVisit/apply', payload)
+  return res.data
+}
+
+export const getMyOfficialVisitRequests = async () => {
+  const res = await axiosInstance.get('/api/OfficialVisit/my-requests')
+  return res.data
+}
+
+export const getOfficialVisitPendingForManager = async (managerId, includeDecided = false) => {
+  const res = await axiosInstance.get(`/api/OfficialVisit/pending-for-manager/${managerId}`, {
+    params: { includeDecided },
+  })
+  return res.data
+}
+
+export const approveOfficialVisitRequest = async (id, payload) => {
+  const res = await axiosInstance.post(`/api/OfficialVisit/approve/${id}`, payload)
+  return res.data
+}
+
+export const getOfficialVisitAdminList = async ({
+  page = 1,
+  pageSize = 50,
+  search = '',
+  fromDate = '',
+  toDate = '',
+  statusId = '',
+} = {}) => {
+  const params = new URLSearchParams({ page, pageSize })
+  if (search) params.append('search', search)
+  if (fromDate) params.append('fromDate', fromDate)
+  if (toDate) params.append('toDate', toDate)
+  if (statusId !== '') params.append('statusId', statusId)
+  const res = await axiosInstance.get(`/api/OfficialVisit/GetAll?${params.toString()}`)
+  return res.data
+}
+
+export const downloadOfficialVisitTemplate = async () => {
+  return axiosInstance.get('/api/OfficialVisit/DownloadTemplate', {
+    responseType: 'blob',
+    headers: { Accept: '*/*' },
+  })
+}
+
+export const uploadOfficialVisitExcel = async (file) => {
+  const fd = new FormData()
+  fd.append('file', file)
+  const res = await axiosInstance.post('/api/OfficialVisit/Upload', fd, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  })
+  return res.data
+}
+
+// filter: { ecodes: [], applyAll: bool, fromDate, toDate, customDates: [] }
+export const exportOfficialVisit = async (filter) => {
+  return axiosInstance.post('/api/OfficialVisit/Export', filter, {
+    responseType: 'blob',
+    headers: { Accept: '*/*' },
+  })
+}
+
+// ---- Store (STCode) -> State mapping (tblLocation.StateId, states from tblState) ----
+export const getLocationStates = async (search = '') => {
+  const params = new URLSearchParams()
+  if (search) params.append('search', search)
+  const res = await axiosInstance.get(`/api/LocationStateMap/GetAll?${params.toString()}`)
+  return res.data
+}
+
+export const getStoreList = async () => {
+  const res = await axiosInstance.get('/api/LocationStateMap/GetStores')
+  return res.data
+}
+
+export const getStateList = async () => {
+  const res = await axiosInstance.get('/api/LocationStateMap/GetStates')
+  return res.data
+}
+
+export const updateStoreState = async ({ sTCode, stateId }) => {
+  const res = await axiosInstance.post('/api/LocationStateMap/UpdateState', { sTCode, stateId })
+  return res.data
+}
+
+export const uploadStoreState = async (file) => {
+  const fd = new FormData()
+  fd.append('file', file)
+  const res = await axiosInstance.post('/api/LocationStateMap/Upload', fd, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  })
+  return res.data
+}
+
+export const downloadStoreStateTemplate = async () => {
+  return axiosInstance.get('/api/LocationStateMap/DownloadTemplate', {
+    responseType: 'blob',
+    headers: { Accept: '*/*' },
+  })
+}
+
+export const exportStoreState = async (search = '') => {
+  const params = new URLSearchParams()
+  if (search) params.append('search', search)
+  return axiosInstance.get(`/api/LocationStateMap/Export?${params.toString()}`, {
+    responseType: 'blob',
+    headers: { Accept: '*/*' },
+  })
+}
+
+// ---- User Access Control (per-employee custom access; IT Superadmin only) ----
+export const getUacModules = async () => {
+  const res = await axiosInstance.get('/api/UserAccessControl/Modules')
+  return res.data
+}
+
+export const getUacStores = async () => {
+  const res = await axiosInstance.get('/api/UserAccessControl/Stores')
+  return res.data
+}
+
+export const getUacEmployees = async (search = '') => {
+  const params = new URLSearchParams()
+  if (search) params.append('search', search)
+  const res = await axiosInstance.get(`/api/UserAccessControl/Employees?${params.toString()}`)
+  return res.data
+}
+
+export const getUacAccess = async (ecode) => {
+  const res = await axiosInstance.get(
+    `/api/UserAccessControl/Access?ecode=${encodeURIComponent(ecode)}`,
+  )
+  return res.data
+}
+
+export const saveUacAccess = async (payload) => {
+  const res = await axiosInstance.post('/api/UserAccessControl/Save', payload)
+  return res.data
+}
+
+export const getUacEffectiveAccess = async (ecode) => {
+  const res = await axiosInstance.get(
+    `/api/UserAccessControl/EffectiveAccess?ecode=${encodeURIComponent(ecode)}`,
+  )
+  return res.data
+}
+
+export const getUacFeatures = async () => {
+  const res = await axiosInstance.get('/api/UserAccessControl/Features')
+  return res.data
+}
+
+export const stopUacFeature = async (nodeType, refId) => {
+  const res = await axiosInstance.post('/api/UserAccessControl/StopFeature', { nodeType, refId })
+  return res.data
+}
+
+export const restoreUacFeature = async (nodeType, refId) => {
+  const res = await axiosInstance.post('/api/UserAccessControl/RestoreFeature', { nodeType, refId })
+  return res.data
+}
+
+// ---- Regularize / Geofence Access Windows (IT Superadmin only) ----
+// `base` is 'RegularizeAccess' or 'GeofenceAccess' (the controller route).
+export const getAccessWindowEmployees = async (base, search = '') => {
+  const params = new URLSearchParams()
+  if (search) params.append('search', search)
+  const res = await axiosInstance.get(`/api/${base}/Employees?${params.toString()}`)
+  return res.data
+}
+export const getAccessWindowStores = async (base) => {
+  const res = await axiosInstance.get(`/api/${base}/Stores`)
+  return res.data
+}
+export const getAccessWindowList = async (base) => {
+  const res = await axiosInstance.get(`/api/${base}/List`)
+  return res.data
+}
+export const saveAccessWindow = async (base, payload) => {
+  const res = await axiosInstance.post(`/api/${base}/Save`, payload)
+  return res.data
+}
+export const removeAccessWindow = async (base, ids) => {
+  const res = await axiosInstance.post(`/api/${base}/Remove`, { ids })
+  return res.data
+}
+
+// Open regularize dates for the logged-in employee (drives the Regularize button + date picker).
+export const getMyRegularizeOpenDates = async () => {
+  const res = await axiosInstance.get('/api/RegularizeAccess/MyOpenDates')
+  return res.data
+}
+
+// ---- Candidate Registration (V2 Retail Graduate Academy) ----
+// Public pre-login form. `fd` is a FormData with the text fields + up to 4 files
+// (Photo, Resume, Aadhaar, Marksheet). Endpoint is [AllowAnonymous] on the server.
+export const submitCandidateRegistration = async (fd) => {
+  const response = await axiosInstance.post('/api/CandidateRegistration/Register', fd, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  })
+  return response.data
+}
+
+// States for the registration form's "Training Preferred Location" dropdown.
+// [AllowAnonymous] like Register above -- the form is reachable before login.
+export const fetchRegistrationStates = async () => {
+  const response = await axiosInstance.get('/api/CandidateRegistration/States')
+  return response.data
+}
+
+// List filled V2 Pathshala registrations (IT Superadmin page). Optional search + date range.
+export const getPathshalaRegistrations = async ({
+  search = '',
+  fromDate = '',
+  toDate = '',
+} = {}) => {
+  const params = new URLSearchParams()
+  if (search) params.append('search', search)
+  if (fromDate) params.append('fromDate', fromDate)
+  if (toDate) params.append('toDate', toDate)
+  const response = await axiosInstance.get(`/api/CandidateRegistration/GetAll?${params.toString()}`)
+  return response.data
+}
+
+// Export V2 Pathshala registrations to Excel (blob), honoring search + date range.
+export const exportPathshalaRegistrations = async ({
+  search = '',
+  fromDate = '',
+  toDate = '',
+} = {}) => {
+  const params = new URLSearchParams()
+  if (search) params.append('search', search)
+  if (fromDate) params.append('fromDate', fromDate)
+  if (toDate) params.append('toDate', toDate)
+  return axiosInstance.get(`/api/CandidateRegistration/Export?${params.toString()}`, {
+    responseType: 'blob',
+    headers: { Accept: '*/*' },
+  })
 }
 
 // ---- Gap Reports ----
@@ -777,10 +1165,63 @@ export const getStoreData = async (id) => {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Applicant resume bulk download.
+//
+// The API answers in two steps on purpose: ask what a download WOULD contain
+// (cheap, database-only), then fetch each part. Applicant resumes total several
+// GB, so the estimate is what lets the user see the size before committing, and
+// the parts are what stop a dropped connection costing the whole transfer.
+// ---------------------------------------------------------------------------
+const resumeZipParams = ({ fromDate, toDate, allDates, statusId, searchTerm }) => {
+  const p = new URLSearchParams()
+  if (allDates) p.set('allDates', 'true')
+  else {
+    if (fromDate) p.set('fromDate', fromDate)
+    if (toDate) p.set('toDate', toDate)
+  }
+  if (statusId) p.set('statusId', String(statusId))
+  if (searchTerm) p.set('searchTerm', searchTerm)
+  return p.toString()
+}
+
+export const getApplicantResumeZipEstimate = async (opts) => {
+  const response = await axiosInstance.get(
+    `api/Applicant/ResumeZipEstimate?${resumeZipParams(opts)}`,
+  )
+  return response?.data?.data ?? response?.data?.Data
+}
+
+export const downloadApplicantResumeZipPart = async (opts, part) => {
+  const response = await axiosInstance.get(
+    `api/Applicant/DownloadResumesZip?${resumeZipParams(opts)}&part=${part}`,
+    {
+      responseType: 'blob',
+      // A ~500 MB part can legitimately take minutes; the default timeout would
+      // abort a transfer that was progressing perfectly well.
+      timeout: 0,
+      maxContentLength: Infinity,
+      maxBodyLength: Infinity,
+    },
+  )
+  return {
+    blob: response.data,
+    // Set by the API so skipped files can be reported without opening the zip.
+    filesWritten: Number(response.headers?.['x-resume-files-written'] ?? 0),
+    filesMissing: Number(response.headers?.['x-resume-files-missing'] ?? 0),
+  }
+}
+
+// GetCandidateList costs ~30ms per returned row outside SQL, so asking for 100000
+// rows makes the call take minutes on a slow environment (dev), and axios has no
+// timeout — the grid just never updates. Overridable per-environment so local/dev
+// can pull a smaller page; PROD BEHAVIOUR IS UNCHANGED when the var is unset.
+const CANDIDATE_LIST_PAGE_SIZE = Number(import.meta.env.VITE_CANDIDATE_LIST_PAGE_SIZE) || 100000
+
 export const getCandidateListData = async () => {
   try {
     const response = await axiosInstance.get(
-      `api/Candidate/GetCandidateList?pageNumber=${1}&pageSize=${100000}`,
+      `api/Candidate/GetCandidateList?pageNumber=${1}&pageSize=${CANDIDATE_LIST_PAGE_SIZE}`,
       {
         headers: {},
       },
@@ -1495,11 +1936,9 @@ export const markEmployeeActiveStatus = async (requestBody) => {
 
 export const bulkInactivateEmployees = async (formData) => {
   try {
-    const response = await axiosInstance.post(
-      `api/EmployeeNew/BulkInactivateEmployees`,
-      formData,
-      { headers: { accept: '*/*' } },
-    )
+    const response = await axiosInstance.post(`api/EmployeeNew/BulkInactivateEmployees`, formData, {
+      headers: { accept: '*/*' },
+    })
     return response.data
   } catch (error) {
     console.error('Bulk inactivate error:', error)
@@ -1789,6 +2228,58 @@ export const viewSalarySlip = async (ecode, payload) => {
     throw error
   }
 }
+
+// ---- Salary Slips V2 (data from dbo.tblSalarySlipData, filled by the uploader) ----
+// Same response shape as viewSalarySlip, so the slip renders with the same layout.
+export const viewSalarySlipV2 = async (ecode, month) =>
+  axiosInstance.get(
+    `api/SalarySlipV2/slip?ecode=${encodeURIComponent(ecode)}&month=${encodeURIComponent(month)}`,
+  )
+
+// month = 'Sep-26'
+export const uploadSalarySlipV2 = async (file, month) => {
+  const formData = new FormData()
+  formData.append('File', file)
+  formData.append('Month', month)
+  const response = await axiosInstance.post('api/SalarySlipV2/upload', formData, {
+    headers: { Accept: '*/*' },
+  })
+  return response.data
+}
+
+export const getSalarySlipV2Months = async () => {
+  const response = await axiosInstance.get('api/SalarySlipV2/months')
+  return response.data
+}
+
+export const downloadSalarySlipV2Template = async () =>
+  axiosInstance.get('api/SalarySlipV2/template', { responseType: 'blob' })
+
+// One uploaded month, paged: { total, totals, rows }
+export const getSalarySlipV2MonthData = async ({ month, search = '', page = 1, pageSize = 20 }) => {
+  const params = new URLSearchParams({ month, page, pageSize })
+  if (search) params.append('search', search)
+  const response = await axiosInstance.get(`api/SalarySlipV2/month-data?${params.toString()}`)
+  return response.data
+}
+
+// Delete selected employees of a month ({ month, ecodes }) or the whole month
+// ({ month, allMonth: true, confirm: month }). Rows stay recoverable in history.
+export const deleteSalarySlipV2 = async ({ month, ecodes = [], allMonth = false, confirm = '' }) => {
+  const response = await axiosInstance.post('api/SalarySlipV2/delete', {
+    month,
+    ecodes,
+    allMonth,
+    confirm,
+  })
+  return response.data
+}
+
+// Whole month as .xlsx (template layout, re-uploadable)
+export const exportSalarySlipV2Month = async (month) =>
+  axiosInstance.get(`api/SalarySlipV2/month-export?month=${encodeURIComponent(month)}`, {
+    responseType: 'blob',
+  })
 
 export const uploadOfferLetter = async (formData) => {
   try {
@@ -2112,13 +2603,14 @@ export const storeRoutingList = async (locationId) => {
   }
 }
 
-export const salaryRecalculate = async (payload) => {
+export const salaryRecalculate = async (payload, signal) => {
   try {
     // const response = await axiosInstance.post(`api/SalaryRecalculate/recalculate`, payload, {
     const response = await axiosInstance.post(`/api/SalaryRecalculate/recalculate-new`, payload, {
       headers: {
         'Content-Type': 'application/json',
       },
+      signal,
     })
     return response
   } catch (error) {
@@ -2179,6 +2671,25 @@ export const getRBACHierarchy = async () => {
     console.error('Error fetching Full and Final list:', error)
     throw error
   }
+}
+
+// RBAC change history: who changed which permission, old -> new, with
+// employee id, ecode, IP and date/time. All filters optional; newest first.
+export const getRbacChangeHistory = async ({
+  roleId,
+  fromDate = '',
+  toDate = '',
+  changedBy = '',
+  top = 2000,
+} = {}) => {
+  const params = new URLSearchParams()
+  if (roleId) params.append('roleId', roleId)
+  if (fromDate) params.append('fromDate', fromDate)
+  if (toDate) params.append('toDate', toDate)
+  if (changedBy) params.append('changedBy', changedBy)
+  params.append('top', top)
+  const response = await axiosInstance.get(`/api/RBAC/change-history?${params.toString()}`)
+  return response.data
 }
 
 export const createNewGroup = async (id, groupName) => {
@@ -2735,6 +3246,18 @@ export const fetchMinWages = async () => {
   }
 }
 
+// Store-wise minimum wages, for the Generate Offer Letter page. Kept separate
+// from fetchMinWages: that one is STATE-wise (29 rows) and the offer-letter
+// salary structure needs per-store figures, which differ inside a state.
+export const fetchStoreMinWages = async () => {
+  try {
+    const response = await axiosInstance.get('/api/StoreMinWage/stores')
+    return response
+  } catch (error) {
+    throw error
+  }
+}
+
 export const submitNewMinWage = async (payload) => {
   try {
     const response = await axiosInstance.post('/api/MinWage/update', payload)
@@ -2794,6 +3317,119 @@ export const createShift = async (payload) => {
 export const updateShift = async (payload, shiftId) => {
   try {
     const response = await axiosInstance.put(`/api/ShiftMaster/Update/${shiftId}`, payload)
+    return response
+  } catch (error) {
+    throw error
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Role Master (Masters -> Role Master)
+// GetAll returns inactive roles too, which the dropdown feeds deliberately do
+// not (/api/Auth/Roles stays active-only).
+// ---------------------------------------------------------------------------
+export const GetAllRoles = async () => {
+  try {
+    const response = await axiosInstance.get('/api/RoleMaster/GetAll')
+    return response
+  } catch (error) {
+    throw error
+  }
+}
+
+export const createRole = async (payload) => {
+  try {
+    const response = await axiosInstance.post('/api/RoleMaster/Create', payload)
+    return response
+  } catch (error) {
+    throw error
+  }
+}
+
+export const updateRole = async (payload, roleId) => {
+  try {
+    const response = await axiosInstance.put(`/api/RoleMaster/Update/${roleId}`, payload)
+    return response
+  } catch (error) {
+    throw error
+  }
+}
+
+// Bulk create/update HR roles from a sheet, and the matching template.
+export const bulkUploadRoles = async (formData) => {
+  try {
+    const response = await axiosInstance.post('/api/RoleMaster/BulkUpload', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+    return response
+  } catch (error) {
+    throw error
+  }
+}
+
+export const downloadRoleTemplate = async () => {
+  try {
+    const response = await axiosInstance.get('/api/RoleMaster/Template', {
+      responseType: 'blob',
+    })
+    return response
+  } catch (error) {
+    throw error
+  }
+}
+
+export const toggleRole = async (roleId) => {
+  try {
+    const response = await axiosInstance.get(`/api/RoleMaster/ToggleStatus/${roleId}`)
+    return response
+  } catch (error) {
+    throw error
+  }
+}
+
+// ---- NOC attachment for inactive employees --------------------------------
+// One current NOC per employee. Fetch returns hasNoc:false (not a 404) when
+// none has been uploaded, so the modal can show an empty state.
+export const getInactiveEmployeeNoc = async (employeeId) => {
+  const response = await axiosInstance.get('/api/EmployeeNew/GetInactiveEmployeeNoc', {
+    params: { employeeId },
+  })
+  return response
+}
+
+// Uploading again REPLACES the current NOC; the previous one is soft-deleted
+// server-side and kept in history, never hard-deleted.
+export const uploadInactiveEmployeeNoc = async (employeeId, file) => {
+  const fd = new FormData()
+  fd.append('employeeId', employeeId)
+  fd.append('file', file)
+  const response = await axiosInstance.post('/api/EmployeeNew/UploadInactiveEmployeeNoc', fd, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  })
+  return response
+}
+
+// V2 Parivar roles (dbo.tblRole) - the feed behind the "V2 Parivar Role"
+// dropdown on the employee profile and the candidate page. Served from DropDown
+// (ungated) so every user can SEE the recorded value; only IT Superadmin can
+// change it, which the form and the backend both enforce.
+//
+// Selecting a role here records the choice. It does not assign it - the live
+// RBAC assignment stays with Settings -> Role Assignment.
+export const getActiveRoles = async () => {
+  try {
+    const response = await axiosInstance.get('/api/DropDown/GetRoleMaster')
+    return response
+  } catch (error) {
+    throw error
+  }
+}
+
+// Shift as it stands now + every recorded timing, for the Shift Master detail
+// panel (mirrors what getEmployeeShiftHistory does for Emp Shift Alignment).
+export const getShiftTimingHistory = async (shiftID) => {
+  try {
+    const response = await axiosInstance.get(`/api/ShiftMaster/History/${shiftID}`)
     return response
   } catch (error) {
     throw error
@@ -3241,6 +3877,28 @@ export const getSubDepartments = async ({
   }
 }
 
+// Unrestricted (any authenticated user) variant for cascading dropdowns in other modules'
+// forms (e.g. Vendor Manpower onboarding) — callers there don't have Sub-Department master
+// page access, which /api/SubDepartment/All is gated behind.
+export const getSubDepartmentsForDropdown = async ({
+  departmentId,
+  parentSubDepartmentId = null,
+  depthLevel = 1,
+} = {}) => {
+  try {
+    const response = await axiosInstance.get('/api/SubDepartment/Dropdown', {
+      params: {
+        departmentId,
+        parentSubDepartmentId: parentSubDepartmentId ?? undefined,
+        depthLevel,
+      },
+    })
+    return response
+  } catch (error) {
+    throw error
+  }
+}
+
 export const upsertSubDepartment = async (payload) => {
   try {
     const response = await axiosInstance.post('/api/SubDepartment/Upsert', payload)
@@ -3313,4 +3971,86 @@ export const uploadDesignationsExcel = async (file) => {
   } catch (error) {
     throw error
   }
+}
+
+// ---- Employee Movement (/employees/employee-movement) --------------------------------
+// Location / Department / RM / Designation change requests with step-wise approvals.
+// What the caller may do on the page (canSeeAll = HR / admin, ownOnly = plain Employee role).
+export const getEmployeeMovementMe = async () => {
+  const res = await axiosInstance.get('/api/EmployeeMovement/Me')
+  return res.data
+}
+
+// Date-range report (IT Superadmin / "Movement Report" right). dateType: raised | effective
+export const getEmployeeMovementReport = async (from, to, dateType = 'raised') => {
+  const res = await axiosInstance.get('/api/EmployeeMovement/Report', { params: { from, to, dateType } })
+  return res.data
+}
+
+export const getEmployeeMovementPreview = async (ecode) => {
+  const res = await axiosInstance.get('/api/EmployeeMovement/Preview', { params: { ecode } })
+  return res.data
+}
+
+export const checkEmployeeMovementSeat = async (payload) => {
+  const res = await axiosInstance.post('/api/EmployeeMovement/SeatCheck', payload)
+  return res.data
+}
+
+export const createEmployeeMovement = async (payload) => {
+  const res = await axiosInstance.post('/api/EmployeeMovement/Create', payload)
+  return res.data
+}
+
+export const getEmployeeMovementList = async (scope = 'pending', status) => {
+  const params = { scope }
+  if (status !== undefined && status !== null && status !== '') params.status = status
+  const res = await axiosInstance.get('/api/EmployeeMovement/List', { params })
+  return res.data
+}
+
+export const getEmployeeMovement = async (id) => {
+  const res = await axiosInstance.get(`/api/EmployeeMovement/${id}`)
+  return res.data
+}
+
+export const actOnEmployeeMovement = async (id, payload) => {
+  const res = await axiosInstance.post(`/api/EmployeeMovement/${id}/Action`, payload)
+  return res.data
+}
+
+export const cancelEmployeeMovement = async (id, remarks) => {
+  const res = await axiosInstance.post(`/api/EmployeeMovement/${id}/Cancel`, { remarks })
+  return res.data
+}
+
+export const getEmployeeMovementHistory = async (ecode) => {
+  const res = await axiosInstance.get('/api/EmployeeMovement/History', { params: { ecode } })
+  return res.data
+}
+
+// Applies every fully-approved movement whose effective date has come (the nightly job does the same).
+export const applyDueEmployeeMovements = async () => {
+  const res = await axiosInstance.post('/api/EmployeeMovement/ApplyDue')
+  return res.data
+}
+
+// Receiving approver for a target location (CM of the store / department HOD for Head Office).
+export const getEmployeeMovementLocationHead = async (locationId, departmentId) => {
+  const params = { locationId }
+  if (departmentId) params.departmentId = departmentId
+  const res = await axiosInstance.get('/api/EmployeeMovement/LocationHead', { params })
+  return res.data
+}
+
+// Department -> HOD master used for Head Office movement approvals.
+export const getDepartmentHods = async () => {
+  const res = await axiosInstance.get('/api/EmployeeMovement/DepartmentHod')
+  return res.data
+}
+
+// slot 1 (default) = HOD 1; 2 / 3 = extra HODs (HR department only)
+export const setDepartmentHod = async (departmentId, hodEcode, slot = 1) => {
+  const res = await axiosInstance.post('/api/EmployeeMovement/DepartmentHod', { departmentId, hodEcode, slot })
+  return res.data
 }

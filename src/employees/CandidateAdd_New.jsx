@@ -20,6 +20,7 @@ import {
   Divider,
   Radio,
   Typography,
+  Alert,
 } from 'antd'
 import {
   PlusOutlined,
@@ -45,8 +46,10 @@ import {
   searchEmployeeDropdown,
   getDesignationByDepartment,
   getMappedDesignations,
+  checkCandidateSeatAvailability,
   validateMinwage,
   getOcrKey,
+  getActiveRoles,
 } from '../services/Services'
 import { useWatch } from 'antd/es/form/Form'
 import SalarySlips from '../components/payroll/SalarySlips'
@@ -95,6 +98,10 @@ const EmployeeAddNew = () => {
   const [imageValue, setImageValue] = useState([])
   const [loading, setLoading] = useState(false)
   const params = useParams()
+  // 19-Nov-2026: Spouse Name (if married) and Father / Mother / Spouse DOB are mandatory for
+  // NEW candidates only. Existing candidates (opened with an id) keep the old behaviour.
+  const isNewEntry = !params.id
+  const defaultFamilyDob = () => (isNewEntry ? null : dayjs().format('YYYY-MM-DDTHH:mm:ss'))
   const [form] = Form.useForm()
   const [messageApi, contextHolder] = message.useMessage()
   const [experienceData, setExperienceData] = useState([])
@@ -143,11 +150,16 @@ const EmployeeAddNew = () => {
   const [isMinwageLoading, setIsMinwageLoading] = useState(false)
   const [ocrData, setOcrData] = useState({})
   const [shiftList, setShiftList] = useState([])
+  // Optional portal role for the candidate. Saved on the candidate row and
+  // applied to tblEmployeeRole when the candidate is converted into an employee.
+  const [roleOptions, setRoleOptions] = useState([])
   const isActive = form.getFieldValue(['user', 'isActive'])
   const isRelativeInCompany = useWatch(['user', 'isRelativeInCompany'], form)
   const esicApplicable = useWatch(['user', 'ESICApplicable'], form)
   const isDifferentlyAbled = useWatch(['user', 'differentlyAbled'], form)
   const differentlyAbledReason = useWatch(['user', 'differentlyAbledReason'], form)
+  // Company 3 = PT (part-time): joins without any BGT seat condition (backend skips the check too)
+  const isPartTime = Number(useWatch(['user', 'CompanyId'], form)) === 3
   // Watch values of contributing fields
   const watch_basicSalary = Form.useWatch(['user', 'basicSalary'], form)
   const watch_cca = Form.useWatch(['user', 'cca'], form)
@@ -166,6 +178,8 @@ const EmployeeAddNew = () => {
   const watch_subDept1 = Form.useWatch(['user', 'subDepartmentId1'], form)
   const watch_subDept2 = Form.useWatch(['user', 'subDepartmentId2'], form)
   const watch_subDept3 = Form.useWatch(['user', 'subDepartmentId3'], form)
+
+  const watch_grossSalary = Form.useWatch(['user', 'grossSalary'], form)
 
   // Designation → Apprentice logic
   const watch_designation = Form.useWatch(['user', 'designation'], form)
@@ -200,6 +214,13 @@ const EmployeeAddNew = () => {
       setCurrentStCode(storeCode[0])
     }
   }, [watch_location])
+
+  // Head Office (RH01): every attachment is mandatory when the candidate joins there.
+  // Other locations keep the standard mandatory list. Location labels are "STCODE-Name".
+  const isRH01Location =
+    !!watch_location &&
+    (locations.find((l) => l.locationId === watch_location)?.locationName || '').split('-')[0].trim().toUpperCase() ===
+      'RH01'
 
   const isImageFile = (fileName) => /\.(jpg|jpeg|png|gif|bmp|webp)$/i.test(fileName)
   const isPdfFile = (fileName) => /\.pdf$/i.test(fileName)
@@ -1284,7 +1305,7 @@ const EmployeeAddNew = () => {
           key: `father${Date.now()}`,
           familyMemberName: fatherName,
           relation: 'Father',
-          dob: dayjs().format('YYYY-MM-DDTHH:mm:ss'),
+          dob: defaultFamilyDob(), // new entries: candidate must enter it
         })
       }
 
@@ -1305,7 +1326,7 @@ const EmployeeAddNew = () => {
           key: `mother${Date.now()}`,
           familyMemberName: motherName,
           relation: 'Mother',
-          dob: dayjs().format('YYYY-MM-DDTHH:mm:ss'),
+          dob: defaultFamilyDob(), // new entries: candidate must enter it
         })
       }
 
@@ -1320,7 +1341,7 @@ const EmployeeAddNew = () => {
           key: `spouse${Date.now()}`,
           familyMemberName: spouseName,
           relation: spouseRelation,
-          dob: dayjs().format('YYYY-MM-DDTHH:mm:ss'),
+          dob: defaultFamilyDob(), // new entries: candidate must enter it
         })
       }
 
@@ -1477,6 +1498,30 @@ const EmployeeAddNew = () => {
   // --- call shift api on page moount
   useEffect(() => {
     fetchShiftData()
+  }, [])
+
+  // --- active roles for the optional Role dropdown (inactive roles are not offered)
+  const fetchRoleOptions = async () => {
+    try {
+      const response = await getActiveRoles()
+
+      if (response.status === 200) {
+        const list = Array.isArray(response.data?.data) ? response.data.data : []
+        setRoleOptions(
+          list
+            .map((r) => ({ value: r?.roleId, label: r?.roleName }))
+            .filter((o) => o.value != null && o.label),
+        )
+      }
+    } catch (error) {
+      // The field is optional - an unreachable role API just leaves it empty
+      // rather than blocking the candidate form.
+      console.error('role dropdown load failed:', error)
+    }
+  }
+
+  useEffect(() => {
+    fetchRoleOptions()
   }, [])
 
   useEffect(() => {
@@ -2046,21 +2091,23 @@ const EmployeeAddNew = () => {
     Resume: 'isResumeAttachmentUploaded',
     OfferLetter: 'isOfferLetterAttachmentUploaded',
     // OtherAttachment: 'isOtherAttachmenttUploaded',
-     Form11: 'Form11Attachment',
+    Form11: 'Form11Attachment',
     Form2: 'Form2Attachment',
     GratuityForm: 'GratuityFormAttachment',
   }
 
   const validateMandatoryAttachments = () => {
-    const mandatoryAttachments = [
-      { key: 'Pan', label: 'PAN Card Attachment' },
-      { key: 'Aadhar', label: 'Aadhar Attachment (Front)' },
-      { key: 'AadharBack', label: 'Aadhar Attachment (Back)' },
-      { key: 'BankPassbook', label: 'Passbook Attachment/Cancel Cheque' },
-      { key: 'BankStatementVideo', label: 'Bank Statement Video' },
-      { key: 'Education', label: 'Education Attachment' },
-      { key: 'Resume', label: 'Resume Attachment' },
-    ]
+    const mandatoryAttachments = isRH01Location
+      ? attachmentLabels.map((a) => ({ key: a.value, label: a.lable }))
+      : [
+          { key: 'Pan', label: 'PAN Card Attachment' },
+          { key: 'Aadhar', label: 'Aadhar Attachment (Front)' },
+          { key: 'AadharBack', label: 'Aadhar Attachment (Back)' },
+          { key: 'BankPassbook', label: 'Passbook Attachment/Cancel Cheque' },
+          { key: 'BankStatementVideo', label: 'Bank Statement Video' },
+          { key: 'Education', label: 'Education Attachment' },
+          { key: 'Resume', label: 'Resume Attachment' },
+        ]
 
     const missingAttachments = []
 
@@ -2172,7 +2219,9 @@ const EmployeeAddNew = () => {
       : data
 
   const fetchDesignationByDepartment = async (deptId, s1, s2, s3) => {
-    const effDept = isStore ? 36 : deptId
+    // Store logins now pick a real Department from the dropdown like everyone else —
+    // designations follow whatever department is actually selected, nothing hardcoded.
+    const effDept = deptId
     if (!effDept) {
       setDesignations([])
       return
@@ -2212,11 +2261,59 @@ const EmployeeAddNew = () => {
 
   useEffect(() => {
     // Reload designations from the Dept+Sub-Dept -> Designation mapping whenever the
-    // department or any sub-department changes (store users are pinned to dept 36 inside the fn).
-    if (isStore || watch_department) {
+    // department or any sub-department changes.
+    if (watch_department) {
       fetchDesignationByDepartment(watch_department, watch_subDept1, watch_subDept2, watch_subDept3)
     }
-  }, [isStore, watch_department, watch_subDept1, watch_subDept2, watch_subDept3])
+  }, [watch_department, watch_subDept1, watch_subDept2, watch_subDept3])
+
+  // Budget freeze: warn as soon as Location + Department + Designation are picked if there's
+  // no unfilled BGT seat for this combination. The backend re-checks (and hard-blocks) on submit
+  // regardless, so this is purely an early warning to save the user a wasted submit.
+  const [seatAvailability, setSeatAvailability] = useState(null)
+  const [isCheckingSeat, setIsCheckingSeat] = useState(false)
+
+  useEffect(() => {
+    if (!watch_location || !watch_department || !watch_designation) {
+      setSeatAvailability(null)
+      return
+    }
+
+    let cancelled = false
+    setIsCheckingSeat(true)
+
+    checkCandidateSeatAvailability({
+      locationId: watch_location,
+      departmentId: watch_department,
+      subDepartmentId1: watch_subDept1,
+      subDepartmentId2: watch_subDept2,
+      subDepartmentId3: watch_subDept3,
+      designationId: watch_designation,
+      salary: watch_grossSalary,
+      excludeCandidateId: params.id || undefined,
+    })
+      .then((res) => {
+        if (!cancelled) setSeatAvailability(res?.data || null)
+      })
+      .catch(() => {
+        if (!cancelled) setSeatAvailability(null)
+      })
+      .finally(() => {
+        if (!cancelled) setIsCheckingSeat(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [
+    watch_location,
+    watch_department,
+    watch_subDept1,
+    watch_subDept2,
+    watch_subDept3,
+    watch_designation,
+    watch_grossSalary,
+  ])
 
   const dropdowns = ['department', 'designation', 'location']
   const districts = ['Delhi', 'Mumbai', 'Kolkata', 'Chennai']
@@ -2501,8 +2598,8 @@ const EmployeeAddNew = () => {
         prevEstNo: apiData?.prevEstNo,
         aoCode: apiData?.aoCode || apiData?.AOCode || '',
         placeOfBirth: apiData?.placeOfBirth,
-        PFApplicable: apiData?.pfApplicable || true,
-        ESICApplicable: apiData?.esicApplicable || false,
+        PFApplicable: apiData?.pfApplicable ?? false,
+        ESICApplicable: apiData?.esicApplicable ?? false,
         bonusApplicable: apiData?.bonusApplicable || false,
         CompanyId: apiData?.companyId,
         reportingHeadId: apiData?.reportingHeadId,
@@ -2514,6 +2611,9 @@ const EmployeeAddNew = () => {
         differentlyAbledReason: apiData?.differentlyAbledReason,
         differentlyAbledRemarks: apiData?.differentlyAbledRemarks,
         shiftID: apiData?.shiftID || 1,
+        // Optional HR role. Null means "not chosen"; nothing is applied at
+        // conversion in that case.
+        roleMasterId: apiData?.roleMasterId ?? null,
         isUANRegistered: apiData?.isUANRegistered || false,
         preferredLocation: apiData?.preferredLocation || '',
       }
@@ -2761,7 +2861,7 @@ const EmployeeAddNew = () => {
     Resume: 'ResumeAttachment',
     OfferLetter: 'OfferLetterAttachment',
     AadharBack: 'AadharBackAttachment',
-     Form11: 'Form11Attachment',
+    Form11: 'Form11Attachment',
     Form2: 'Form2Attachment',
     GratuityForm: 'GratuityFormAttachment',
   }
@@ -2770,15 +2870,35 @@ const EmployeeAddNew = () => {
 
   // Validate Family Members Table
   const validateFamilyMembersData = () => {
-    // If no family member entries, that's okay
-    if (!familyMemberdataSource || familyMemberdataSource.length === 0) {
-      return {
-        isValid: true,
-      }
+    const rows = familyMemberdataSource || []
+    const user = form.getFieldValue('user') || {}
+    const rel = (m) => (m.relation || '').trim().toLowerCase()
+    // A DOB of today is the old auto-filled placeholder, never a parent's / spouse's real DOB.
+    const realDob = (m) => m?.dob && dayjs(m.dob).isValid() && !dayjs(m.dob).isSame(dayjs(), 'day')
+
+    // Father's and Mother's DOB are mandatory (their names are mandatory on the General tab).
+    if (isNewEntry) for (const [relation, label] of [['father', "Father's"], ['mother', "Mother's"]]) {
+      const m = rows.find((r) => rel(r) === relation)
+      if (!m) return { isValid: false, message: `Add ${label.replace("'s", '')} in Family Members with DOB.` }
+      if (!realDob(m)) return { isValid: false, message: `Enter ${label} DOB in Family Members.` }
+      // also catches the old placeholder (the day the form was filled)
+      if (user.dob && dayjs(user.dob).isValid() && !dayjs(m.dob).isBefore(dayjs(user.dob), 'day'))
+        return { isValid: false, message: `${label} DOB must be before the candidate's DOB -- please correct it in Family Members.` }
     }
 
-    // If there are family member entries, validate that they're complete
-    const invalidEntries = familyMemberdataSource.filter(
+    // Married -> spouse name (General tab) and spouse DOB are mandatory.
+    if (isNewEntry && user.maritalStatus === 'married') {
+      if (!(user.husbandName || '').trim())
+        return { isValid: false, message: 'Marital status is Married -- enter Spouse Name on the General tab.' }
+      const s = rows.find((r) => ['husband', 'wife', 'spouse'].includes(rel(r)))
+      if (!s) return { isValid: false, message: 'Add Spouse in Family Members with DOB.' }
+      if (!realDob(s)) return { isValid: false, message: "Enter Spouse's DOB in Family Members." }
+      if (dayjs(s.dob).isAfter(dayjs().subtract(18, 'year'), 'day'))
+        return { isValid: false, message: "Spouse's DOB looks wrong (under 18) -- please correct it in Family Members." }
+    }
+
+    // Every row must be complete
+    const invalidEntries = rows.filter(
       (member) =>
         !member.familyMemberName ||
         !member.relation ||
@@ -2896,6 +3016,20 @@ const EmployeeAddNew = () => {
       return
     }
 
+    // RH01 (Head Office): location is picked on the General tab, after the Attachments
+    // tab was checked -- so re-check the full attachment list on submit.
+    if (isRH01Location) {
+      const attachmentValidation = validateMandatoryAttachments()
+      if (!attachmentValidation.isValid) {
+        message.error(
+          `All attachments are mandatory for Head Office (RH01). Please upload: ${attachmentValidation.missingAttachments.join(', ')}`,
+        )
+        setActiveTab('1')
+        await dispatch(set({ loading: false }))
+        return
+      }
+    }
+
     const ef = new FormData()
 
     // ============= FILE ATTACHMENTS =============
@@ -2969,6 +3103,7 @@ const EmployeeAddNew = () => {
       'applicantCode',
       'CompanyId',
       'shiftID',
+      'roleMasterId',
       // 'isUANRegistered',
       'uanNo',
       'aoCode',
@@ -3020,7 +3155,7 @@ const EmployeeAddNew = () => {
     })
 
     // ============= BOOLEAN SALARY FIELDS =============
-    const booleanSalaryFields = ['bonusApplicable']
+    const booleanSalaryFields = ['bonusApplicable', 'PFApplicable', 'ESICApplicable']
 
     booleanSalaryFields.forEach((field) => {
       let value =
@@ -3314,7 +3449,7 @@ const EmployeeAddNew = () => {
         key: `family_${Date.now()}_${Math.random()}`, // Unique key
         familyMemberName: '',
         relation: '',
-        dob: dayjs().format('YYYY-MM-DDTHH:mm:ss'),
+        dob: defaultFamilyDob(), // new entries: candidate must enter it
       },
     ])
   }
@@ -3421,7 +3556,7 @@ const EmployeeAddNew = () => {
         key: `${relation.toLowerCase()}_${Date.now()}`,
         familyMemberName: name,
         relation: relation,
-        dob: dayjs().format('YYYY-MM-DDTHH:mm:ss'),
+        dob: defaultFamilyDob(), // new entries: candidate must enter it
       }
       updatedFamilyMembers.push(newMember)
       // console.log(`Added ${relation}:`, newMember)
@@ -3939,7 +4074,9 @@ const EmployeeAddNew = () => {
           layout="vertical"
           initialValues={{
             user: {
-              department: isStore ? 'Retail Operation' : undefined,
+              // Store-code logins leave Department blank — no department is submitted for
+              // these; the field is shown read-only purely as a visual placeholder.
+              department: undefined,
             },
           }}
         >
@@ -4005,7 +4142,7 @@ const EmployeeAddNew = () => {
                       'Education',
                       'Resume',
                     ]
-                    const isMandatory = mandatoryAttachments.includes(attachment.value)
+                    const isMandatory = isRH01Location || mandatoryAttachments.includes(attachment.value)
                     const isEmpty = currentFileList.length === 0
                     const acceptFileTypes =
                       attachment.value === 'BankStatementVideo'
@@ -4207,6 +4344,15 @@ const EmployeeAddNew = () => {
                     labelCol={{ span: 24 }}
                     name={['user', 'husbandName']}
                     label="Spouse Name"
+                    dependencies={[['user', 'maritalStatus']]}
+                    rules={[
+                      ({ getFieldValue }) => ({
+                        validator: (_, value) =>
+                          isNewEntry && getFieldValue(['user', 'maritalStatus']) === 'married' && !(value || '').trim()
+                            ? Promise.reject(new Error('Spouse name is required for married candidates'))
+                            : Promise.resolve(),
+                      }),
+                    ]}
                   >
                     <Input tabIndex={10} onBlur={handleTrimOnBlur(form, ['user', 'husbandName'])} />
                   </Form.Item>
@@ -4559,13 +4705,31 @@ const EmployeeAddNew = () => {
 
                 {isStore ? (
                   <Col xs={24} sm={12} md={8}>
+                    {/* Optional for store logins — no default value, nothing forced. */}
                     <Form.Item
                       labelCol={{ span: 24 }}
                       name={['user', 'department']}
                       label="Department"
-                      rules={[{ required: true, message: 'Department is required' }]}
                     >
-                      <Input readOnly />
+                      <Select
+                        allowClear
+                        showSearch
+                        optionFilterProp="children"
+                        tabIndex={26}
+                        placeholder="Select department"
+                        onChange={(value) => {
+                          markFieldTouched('department')
+                          form.resetFields([['user', 'designation']])
+                        }}
+                      >
+                        {departments && departments.length > 0
+                          ? departments.map((dept) => (
+                              <Select.Option value={dept.departmentId} key={dept.departmentId}>
+                                {dept.departmentName}
+                              </Select.Option>
+                            ))
+                          : null}
+                      </Select>
                     </Form.Item>
                   </Col>
                 ) : (
@@ -4660,6 +4824,24 @@ const EmployeeAddNew = () => {
                     </Form.Item>
                   )}
                 </Col>
+
+                {!pathname.includes('/candidate-form') &&
+                  !isPartTime &&
+                  seatAvailability &&
+                  !seatAvailability.isAvailable && (
+                    <Col xs={24}>
+                      <Alert
+                        type="error"
+                        showIcon
+                        message="No budget seat available"
+                        description={
+                          seatAvailability.message ||
+                          'No budgeted seat available for the selected Location, Department, Sub-Department and Designation. Please increase the budget (BGT Seat Master) before hiring.'
+                        }
+                        style={{ marginBottom: 16 }}
+                      />
+                    </Col>
+                  )}
               </Row>
 
               <Row gutter={24} style={{ flexWrap: 'wrap' }}>
@@ -4690,6 +4872,36 @@ const EmployeeAddNew = () => {
                     </Form.Item>
                   )}
                 </Col>
+
+                {/* Role - OPTIONAL, deliberately no `required` rule.
+                    Picks from the V2 Parivar role list (dbo.tblRole), is saved on
+                    the candidate row and carried onto the employee at conversion.
+
+                    Record-only: it does NOT grant access - a new joiner still gets
+                    the default portal role. Editable by IT Superadmin only. */}
+                <Col xs={24} sm={12} md={6}>
+                  {!pathname.includes('/candidate-form') && (
+                    <Form.Item
+                      labelCol={{ span: 24 }}
+                      name={['user', 'roleMasterId']}
+                      label="Role"
+                      tooltip="The HR job role, maintained on Masters → Role Master. Recorded for reporting; it does not grant access."
+                    >
+                      <Select
+                        showSearch
+                        allowClear
+                        
+                        optionFilterProp="label"
+                        placeholder={
+                          'Select role (optional)'
+                        }
+                        options={roleOptions}
+                        notFoundContent={roleOptions.length ? 'No match' : 'No roles yet (Masters -> Role Master)'}
+                      />
+                    </Form.Item>
+                  )}
+                </Col>
+
                 <Col xs={24} sm={12} md={6}>
                   {!pathname.includes('/candidate-form') && (
                     <Form.Item
@@ -4759,6 +4971,34 @@ const EmployeeAddNew = () => {
                       labelCol={{ span: 24 }}
                       name={['user', 'bonusApplicable']}
                       label="Bonus Applicable"
+                    >
+                      <Select placeholder="Select">
+                        <Select.Option value={true}>Yes</Select.Option>
+                        <Select.Option value={false}>No</Select.Option>
+                      </Select>
+                    </Form.Item>
+                  )}
+                </Col>
+                <Col xs={24} sm={12} md={6}>
+                  {!pathname.includes('/candidate-form') && (
+                    <Form.Item
+                      labelCol={{ span: 24 }}
+                      name={['user', 'PFApplicable']}
+                      label="PF Applicable"
+                    >
+                      <Select placeholder="Select">
+                        <Select.Option value={true}>Yes</Select.Option>
+                        <Select.Option value={false}>No</Select.Option>
+                      </Select>
+                    </Form.Item>
+                  )}
+                </Col>
+                <Col xs={24} sm={12} md={6}>
+                  {!pathname.includes('/candidate-form') && (
+                    <Form.Item
+                      labelCol={{ span: 24 }}
+                      name={['user', 'ESICApplicable']}
+                      label="ESIC Applicable"
                     >
                       <Select placeholder="Select">
                         <Select.Option value={true}>Yes</Select.Option>
@@ -5293,7 +5533,15 @@ const EmployeeAddNew = () => {
                     labelCol={{ span: 24 }}
                     name={['user', 'maritalStatus']}
                     label="Marital Status"
-                    rules={[{ required: true, message: 'Marital status is required' }]}
+                    rules={[
+                      { required: true, message: 'Marital status is required' },
+                      {
+                        validator: (_, value) =>
+                          isNewEntry && value === 'none'
+                            ? Promise.reject(new Error('Marital status is required'))
+                            : Promise.resolve(),
+                      },
+                    ]}
                   >
                     {/* <Input /> */}
                     <Select>

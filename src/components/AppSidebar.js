@@ -8,8 +8,11 @@ import {
   CSidebarFooter,
   CSidebarHeader,
   CSidebarToggler,
+  CNavGroup,
+  CNavItem,
 } from '@coreui/react'
 import CIcon from '@coreui/icons-react'
+import { cilMoney, cilCash, cilLocationPin, cilCloudUpload } from '@coreui/icons'
 
 import { AppSidebarNav } from './AppSidebarNav'
 
@@ -547,7 +550,70 @@ const AppSidebar = ({ menus, userdata, ...props }) => {
   const allowedMenus = getNewMenuslistRole()
   // const filteredMenuList = filterMenus(fullMenuList, allowedMenus)
   const filteredMenuList = getMenuList()
-  const roleMenus = filteredMenuList
+
+  // Statutory Policy (PTax / LWF) masters — visible to IT SuperAdmin only.
+  const isItSuperAdmin = (userdata?.role || '').trim().toLowerCase() === 'it superadmin'
+  const statutoryPolicyGroup = {
+    component: CNavGroup,
+    name: 'Statutory Policy',
+    to: '/statutory-policy',
+    icon: <CIcon icon={cilMoney} customClassName="nav-icon" />,
+    items: [
+      {
+        component: CNavItem,
+        name: 'PTax Policy',
+        to: '/ptax-policy',
+        icon: <CIcon icon={cilCash} customClassName="nav-icon" />,
+      },
+      {
+        component: CNavItem,
+        name: 'LWF Policy',
+        to: '/lwf-policy',
+        icon: <CIcon icon={cilCash} customClassName="nav-icon" />,
+      },
+    ],
+  }
+  // Extra uploader pages (IT SuperAdmin only) — injected into the EXISTING "Uploaders" group.
+  const itUploaderItems = [
+    {
+      component: CNavItem,
+      name: 'Biomax Attendance Location Mapping',
+      to: '/master/biomax-attendance-location-mapping',
+      icon: <CIcon icon={cilLocationPin} customClassName="nav-icon" />,
+    },
+    {
+      component: CNavItem,
+      name: 'Leave Closing Balance',
+      to: '/uploaders/leave-closing-balance',
+      icon: <CIcon icon={cilCash} customClassName="nav-icon" />,
+    },
+  ]
+  let roleMenus = isItSuperAdmin ? [...filteredMenuList, statutoryPolicyGroup] : filteredMenuList
+  if (isItSuperAdmin) {
+    let injected = false
+    roleMenus = roleMenus.map((m) => {
+      if (m?.name === 'Uploaders' && Array.isArray(m.items)) {
+        injected = true
+        const existing = new Set(m.items.map((it) => it?.to))
+        const toAdd = itUploaderItems.filter((it) => !existing.has(it.to))
+        return { ...m, items: [...m.items, ...toAdd] }
+      }
+      return m
+    })
+    // Fallback: if the Uploaders group isn't in this menu, append one so the pages stay reachable.
+    if (!injected) {
+      roleMenus = [
+        ...roleMenus,
+        {
+          component: CNavGroup,
+          name: 'Uploaders',
+          to: '/uploaders',
+          icon: <CIcon icon={cilCloudUpload} customClassName="nav-icon" />,
+          items: itUploaderItems,
+        },
+      ]
+    }
+  }
 
   const checkSidebarColor = () => {
     const toggler = document.querySelector('.sidebar-toggler')

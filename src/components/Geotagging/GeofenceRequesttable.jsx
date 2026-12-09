@@ -790,8 +790,9 @@ const GeofenceRequestTable = () => {
       render: (_, record) => {
         const roleLower = (role || '').toLowerCase()
         const isSuperAdmin = roleLower === 'superadmin'
-        // Manager, Master, and SuperAdmin can all act on Pending (tab 1)
-        const canAct = isSuperAdmin || activekey === '1'
+        // Approve/Reject action is available on Pending (tab 1) and Approved (tab 2) for all
+        // approvers, and on every tab for SuperAdmin.
+        const canAct = isSuperAdmin || activekey === '1' || activekey === '2'
 
         if (!canAct) return null
         return (
@@ -926,9 +927,34 @@ const GeofenceRequestTable = () => {
             render: (t) => (t ? dayjs(t).format('YYYY-MM-DD HH:mm:ss') : '-'),
             sorter: (a, b) => dayjs(a.punchTimeUtc).valueOf() - dayjs(b.punchTimeUtc).valueOf(),
           },
+          {
+            title: 'Employee Remarks',
+            dataIndex: 'employeeRemarks',
+            key: 'employeeRemarks',
+            width: 240,
+            render: (v) => ellipsisCell(v, 220),
+          },
           { title: 'Latitude', dataIndex: 'latitude', key: 'lat', width: 120 },
           { title: 'Longitude', dataIndex: 'longitude', key: 'lon', width: 120 },
-          { title: 'Address', dataIndex: 'address', key: 'address', width: 320 },
+          {
+            title: 'Coordinates',
+            key: 'coords',
+            width: 120,
+            render: (_, d) =>
+              d?.latitude && d?.longitude ? (
+                <a
+                  href={`https://www.google.com/maps?q=${d.latitude},${d.longitude}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <LinkOutlined /> Map
+                </a>
+              ) : (
+                <span style={{ color: '#999' }}>—</span>
+              ),
+          },
+          { title: 'Location (Address)', dataIndex: 'address', key: 'address', width: 320 },
           {
             title: 'Geofence',
             dataIndex: 'withinGeofence',
@@ -1084,7 +1110,8 @@ const GeofenceRequestTable = () => {
     {
       label: <span className="custom-tab-label">Approved</span>,
       key: '2',
-      children: renderTable(columnsPendingAll, false),
+      // showAction=true so the Action column (Approve/Reject) renders on the Approved tab too.
+      children: renderTable(columnsPendingAll, true),
     },
     {
       label: <span className="custom-tab-label">Rejected</span>,

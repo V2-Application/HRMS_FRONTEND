@@ -288,7 +288,7 @@
 //           <Col span={24}>
 //             <div style={{ textAlign: 'center' }}>
 //               <Space size="small">
-//                 {role === 'SuperAdmin' && (
+//                 {isSuperAdmin && (
 //                   <Button
 //                     size="small"
 //                     icon={<EditOutlined />}
@@ -807,7 +807,7 @@
 //       fixed: 'right', // sticky on desktop; stripped on mobile
 //       render: (_, record) => (
 //         <Space size="middle">
-//           {role === 'SuperAdmin' && (
+//           {isSuperAdmin && (
 //             <Tooltip placement="top" title="View">
 //               <EditOutlined
 //                 style={{ fontSize: 18 }}
@@ -1791,9 +1791,6 @@
 
 // export default RegularizeRequestTable
 
-
-
-
 import React, { useEffect, useState, useCallback } from 'react'
 import { useSelector, useDispatch } from 'react-redux'
 import { ToastContainer, toast } from 'react-toastify'
@@ -1926,6 +1923,18 @@ const FilterDropdown = ({ dataIndex, dataList, filterValues, setFilterValues, co
   )
 }
 
+/**
+ * HR (third layer) status tag. Unlike the Manager/LP columns, this one can be
+ * null: the column defaults to nothing rather than 4, and every request raised
+ * before the HR layer existed has no HR entry at all. Null reads as Pending, so
+ * an untouched request is never mislabelled Rejected.
+ */
+const hrStatusTag = (statusId) => {
+  if (statusId === 1) return <Tag color="green">Approved</Tag>
+  if (statusId === 2) return <Tag color="brown">Rejected</Tag>
+  return <Tag color="red">Pending</Tag>
+}
+
 const RegularizeRequestTable = () => {
   const isMobile = useMediaQuery('(max-width: 768px)')
   const [expandedCards, setExpandedCards] = useState({})
@@ -1957,7 +1966,15 @@ const RegularizeRequestTable = () => {
   const [empRemarkFilterValues, setEmpRemarkFilterValues] = useState([])
   const [approverRemarkFilterValues, setApproverRemarkFilterValues] = useState([])
   const [bulkRegularizeModalOpen, setBulkRegularizeModalOpen] = useState(false)
-  const showBulkActions = activekey === '1' || activekey === '2'
+  const isSuperAdmin = ['superadmin', 'it superadmin', 'master'].includes(
+    (role || '').trim().toLowerCase(),
+  )
+  // Third approval layer. IT Superadmin only: it is the one role whose approval
+  // finalizes a request (it stamps Manager + LP too, so nothing else is needed).
+  // SuperAdmin / Master / Regularize HR stop at Manager + LP.
+  const isHrApprover = (role || '').trim().toLowerCase() === 'it superadmin'
+  // Approved tab (key '2') actions are restricted to SuperAdmin; Pending tab keeps actions for all approvers.
+  const showBulkActions = activekey === '1' || (activekey === '2' && isSuperAdmin)
 
   const [exportModalOpen, setExportModalOpen] = useState(false)
   const [exportRange, setExportRange] = useState([
@@ -1967,11 +1984,8 @@ const RegularizeRequestTable = () => {
   const [exportStatus, setExportStatus] = useState('')
   const [exportManagerStatus, setExportManagerStatus] = useState('')
   const [exportLpStatus, setExportLpStatus] = useState('')
+  const [exportHrStatus, setExportHrStatus] = useState('')
   const [superAdminExportLoading, setSuperAdminExportLoading] = useState(false)
-
-  const isSuperAdmin = ['superadmin', 'it superadmin', 'master'].includes(
-    (role || '').trim().toLowerCase(),
-  )
 
   const handleSuperAdminExport = async () => {
     if (!exportRange || !exportRange[0] || !exportRange[1]) {
@@ -1987,6 +2001,7 @@ const RegularizeRequestTable = () => {
       if (exportStatus) params.status = exportStatus
       if (exportManagerStatus) params.managerStatus = exportManagerStatus
       if (exportLpStatus) params.lpStatus = exportLpStatus
+      if (exportHrStatus) params.hrStatus = exportHrStatus
 
       const res = await axiosInstance.get(
         'api/AttendanceRegularization/ExportAttendanceRegularization',
@@ -2175,7 +2190,7 @@ const RegularizeRequestTable = () => {
           <Col span={24}>
             <div style={{ textAlign: 'center' }}>
               <Space size="small">
-                {role === 'SuperAdmin' && (
+                {isSuperAdmin && (
                   <Button
                     size="small"
                     icon={<EditOutlined />}
@@ -2188,7 +2203,7 @@ const RegularizeRequestTable = () => {
                     View
                   </Button>
                 )}
-                {activekey === '1' && (
+                {(activekey === '1' || (activekey === '2' && isSuperAdmin)) && (
                   <Button
                     size="small"
                     type="primary"
@@ -2365,8 +2380,15 @@ const RegularizeRequestTable = () => {
 
       if (response?.status === 200) {
         const raw = response?.data?.data || []
-        // Pending tab keeps the cycle filter; Approved/Rejected show full history (server-filtered)
-        const list = statusId === 4 ? filterByRequestCycle(raw) : raw
+        // Regularize HR sees the full backend-scoped window (26-May → today); don't re-apply
+        // the current-cycle client filter (it was hiding May-dated requests that arrive with the
+        // newest IDs). Other roles: Pending tab keeps the current-cycle filter as before.
+        const roleLc = String(role || '')
+          .toLowerCase()
+          .trim()
+        const isRegularizeHrRole =
+          roleLc === 'regularize hr' || roleLc === 'regularizehr' || roleLc === 'regularize-hr'
+        const list = statusId === 4 && !isRegularizeHrRole ? filterByRequestCycle(raw) : raw
         setRegularizeList(list)
         setTotalRecords(response?.data?.totalRecords ?? list.length)
       }
@@ -2692,6 +2714,42 @@ const RegularizeRequestTable = () => {
         )
       },
     },
+    // ---- third approval layer (HR / IT Superadmin) ----
+    {
+      title: 'HR Status',
+      dataIndex: 'hrApprovalStatusId',
+      key: 'hrApprovalStatusId',
+      width: 120,
+      render: hrStatusTag,
+    },
+    {
+      title: 'HR Remarks',
+      dataIndex: 'hrRemarks',
+      key: 'hrRemarks',
+      width: 200,
+      render: (text) => {
+        const shortText = text?.length > 15 ? text.slice(0, 15) + '...' : text
+        return (
+          <Tooltip title={text}>
+            <span>{shortText}</span>
+          </Tooltip>
+        )
+      },
+    },
+    {
+      title: 'HR Status Updated By',
+      dataIndex: 'hrEcode',
+      key: 'hrEcode',
+      width: 180,
+      render: (text) => {
+        const shortText = text?.length > 15 ? text.slice(0, 15) + '...' : text
+        return (
+          <Tooltip title={text}>
+            <span>{shortText}</span>
+          </Tooltip>
+        )
+      },
+    },
     {
       title: 'Action',
       key: 'action',
@@ -2699,7 +2757,7 @@ const RegularizeRequestTable = () => {
       fixed: 'right',
       render: (_, record) => (
         <Space size="middle">
-          {role === 'SuperAdmin' && (
+          {isSuperAdmin && (
             <Tooltip placement="top" title="View">
               <EditOutlined
                 style={{ fontSize: 18 }}
@@ -2713,8 +2771,15 @@ const RegularizeRequestTable = () => {
 
           {/* Action button only on the Pending tab. Approved / Rejected / History
               tabs show the row state but no action — those are terminal for this user. */}
-          {activekey === '1' && (
-            <Tooltip placement="top" title={'Action'}>
+          {(activekey === '1' || (activekey === '2' && isSuperAdmin)) && (
+            <Tooltip
+              placement="top"
+              title={
+                isHrApprover
+                  ? 'HR decision — finalizes the request, no other approval needed'
+                  : 'Action'
+              }
+            >
               <StepForwardOutlined
                 style={{ fontSize: 18 }}
                 onClick={() => handleInitiateClick(record)}
@@ -2929,6 +2994,42 @@ const RegularizeRequestTable = () => {
       dataIndex: 'lpRemarks',
       key: 'lpRemarks',
       width: 200,
+      render: (text) => {
+        const shortText = text?.length > 15 ? text.slice(0, 15) + '...' : text
+        return (
+          <Tooltip title={text}>
+            <span>{shortText}</span>
+          </Tooltip>
+        )
+      },
+    },
+    // ---- third approval layer (HR / IT Superadmin) ----
+    {
+      title: 'HR Status',
+      dataIndex: 'hrApprovalStatusId',
+      key: 'hrApprovalStatusId',
+      width: 120,
+      render: hrStatusTag,
+    },
+    {
+      title: 'HR Remarks',
+      dataIndex: 'hrRemarks',
+      key: 'hrRemarks',
+      width: 200,
+      render: (text) => {
+        const shortText = text?.length > 15 ? text.slice(0, 15) + '...' : text
+        return (
+          <Tooltip title={text}>
+            <span>{shortText}</span>
+          </Tooltip>
+        )
+      },
+    },
+    {
+      title: 'HR Status Updated By',
+      dataIndex: 'hrEcode',
+      key: 'hrEcode',
+      width: 180,
       render: (text) => {
         const shortText = text?.length > 15 ? text.slice(0, 15) + '...' : text
         return (
@@ -3614,9 +3715,20 @@ const RegularizeRequestTable = () => {
               options={REGULARIZE_STATUS_OPTIONS}
             />
           </div>
+          <div>
+            <div style={{ marginBottom: 4, fontWeight: 500 }}>HR Status</div>
+            <Select
+              style={{ width: '100%' }}
+              placeholder="All"
+              value={exportHrStatus}
+              onChange={setExportHrStatus}
+              options={REGULARIZE_STATUS_OPTIONS}
+            />
+          </div>
           <div style={{ fontSize: 12, color: '#888' }}>
-            Tip: For &quot;Approved by Manager, Pending by LP&quot; — set Manager Status = Approved
-            and LP Status = Pending.
+            Tip: For &quot;cleared by Manager and LP, waiting on HR&quot; — set Manager Status =
+            Approved, LP Status = Approved and HR Status = Pending. HR Status = Pending also
+            includes requests HR has never looked at.
           </div>
         </Space>
       </Modal>

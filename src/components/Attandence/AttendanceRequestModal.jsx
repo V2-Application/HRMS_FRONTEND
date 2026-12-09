@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import {
+  Alert,
   Checkbox,
   Col,
   DatePicker,
@@ -28,7 +29,18 @@ const AttendanceRequestModal = ({
   isAttendanceRequestModalOpen,
   setIsAttendanceRequestModalOpen,
   regulistAttandanceUpdatedData,
+  regularizeOpenDates = [],
+  rbacRegularizeOn = false,
 }) => {
+  // When the Regularize button is granted via an admin-opened access window (RBAC action off),
+  // restrict the date picker to exactly the opened dates.
+  const openDateSet = React.useMemo(
+    () => new Set((regularizeOpenDates || []).map((d) => String(d))),
+    [regularizeOpenDates],
+  )
+  const windowGated = !rbacRegularizeOn && openDateSet.size > 0
+  const disableExceptOpenDates = (current) =>
+    !current || !openDateSet.has(current.format('YYYY-MM-DD'))
   // const reportingManagerId = localStorage.getItem('reportingManagerId')
   const {
     ecode: defaultECode,
@@ -320,6 +332,16 @@ const AttendanceRequestModal = ({
     })
   })
 
+  // Reporting manager shown for this request. The API blanks it when the stored
+  // manager has gone inactive/separated, so an empty value here means "needs to be
+  // assigned" — we surface that but never block the request.
+  const effectiveReportHeadName = (
+    (regulistAttandanceUpdatedData
+      ? regulistAttandanceUpdatedData.reportHeadName
+      : reportHeadName) || ''
+  ).trim()
+  const hasNoReportingManager = effectiveReportHeadName === ''
+
   return (
     <>
       {contextHolder}
@@ -335,12 +357,7 @@ const AttendanceRequestModal = ({
             }}
           >
             <span>Attendance Request</span>
-            <span>
-              RM:{' '}
-              {regulistAttandanceUpdatedData
-                ? regulistAttandanceUpdatedData.reportHeadName
-                : reportHeadName}
-            </span>
+            <span>RM: {effectiveReportHeadName || 'Not assigned'}</span>
           </div>
         }
         centered
@@ -351,6 +368,15 @@ const AttendanceRequestModal = ({
         className="custom-scrollbar-modal"
         bodyStyle={{ padding: '24px' }}
       >
+        {hasNoReportingManager && (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ marginBottom: 16 }}
+            message="No reporting manager assigned"
+            description="This request has no reporting manager to approve it, either because none is assigned or because the assigned manager has left. Please ask HR to assign a reporting manager. You can still submit this request."
+          />
+        )}
         <Form layout="vertical" form={form} onFinish={onFinish}>
           <Row gutter={16}>
             <Col xs={24} sm={12} md={8}>
@@ -457,9 +483,11 @@ const AttendanceRequestModal = ({
                   style={{ width: '100%' }}
                   // disabledDate={enableDateFromLastMonth26ToCurrentMonthEnd}
                   disabledDate={
-                    allowedEcodes.includes(ecode)
-                      ? enableDateFromJanMonth26ToCurrentMonthEnd
-                      : enableDateFromLastMonth26ToCurrentMonthEnd
+                    windowGated
+                      ? disableExceptOpenDates
+                      : allowedEcodes.includes(ecode)
+                        ? enableDateFromJanMonth26ToCurrentMonthEnd
+                        : enableDateFromLastMonth26ToCurrentMonthEnd
                   }
                 />
               </Form.Item>

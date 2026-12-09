@@ -18,6 +18,7 @@ import dayjs from 'dayjs'
 import { useSelector } from 'react-redux'
 import { searchEmployeeDropdown } from '../../services/Services'
 import AppointmentLetterTemplate from '../../views/widgets/AppointmentLetterTemplate'
+import { PF_RULES } from '../../utils/offerSalaryCalculator'
 
 const AppointmentLetterModal = ({
   offerLetterModel,
@@ -40,6 +41,12 @@ const AppointmentLetterModal = ({
   const [searchText, setSearchText] = useState('')
   const [searchLoading, setsearchLoading] = useState(false)
   const [employees, setEmployees] = useState([])
+  // PF rule, same two as the Generate Appointment Letter page (offerSalaryCalculator PF_RULES):
+  // NEW = Employee PF 12% of Basic up to ₹3,000, Employer EPF 13% up to ₹3,250;
+  // OLD = the previous rule, up to ₹1,800 / ₹1,950.
+  const [pfRule, setPfRule] = useState('NEW')
+  const [lastSalary, setLastSalary] = useState(null)
+  const [pfEmployee, setPfEmployee] = useState(null)
 
   useEffect(() => {
     if (!offerLetterModel) {
@@ -270,10 +277,11 @@ const AppointmentLetterModal = ({
     setOfferDataa(null)
   }
 
-  const handleCTCChange = (e) => {
-    const ctcValue = parseFloat(e.replace(/[^0-9.]/g, ''))
+  const handleCTCChange = (e, rule = pfRule) => {
+    const ctcValue = parseFloat(String(e ?? '').replace(/[^0-9.]/g, ''))
     console.log('ctcvalue:', ctcValue)
     if (isNaN(ctcValue)) return
+    setLastSalary(e)
 
     // Sample calculation logic (adjust percentages as needed)
     const perMonthGross = Math.ceil(ctcValue / 12 / 100) * 100
@@ -285,9 +293,13 @@ const AppointmentLetterModal = ({
     //   parseFloat(hra) +
     //   parseFloat(specialAllowances)
     // ).toFixed(0);
-    const epf = perMonthGross >= 21000 ? 1950 : 0
+    const { employeeCap, employerCap } = PF_RULES[rule] || PF_RULES.NEW
+    const epf = Math.min(Math.round(basicPay * 0.13), employerCap)
+    setPfEmployee(Math.min(Math.round(basicPay * 0.12), employeeCap))
     const esic = Math.ceil((perMonthGross < 21000 ? ctcValue * 0.0325 : 0) / 100) * 100
-    const bonus = Math.ceil(perMonthGross / 12 / 100) * 100
+    // Previous rule: one month's gross a year, unrounded (73,800 -> 6,150).
+    const bonus =
+      rule === 'OLD' ? Math.round(perMonthGross / 12) : Math.ceil(perMonthGross / 12 / 100) * 100
     const gratuity = (basicPay * 0.0481).toFixed(0)
     const grossBenefits = (
       parseFloat(epf) +
@@ -573,6 +585,33 @@ const AppointmentLetterModal = ({
   const CTCDataTable = (
     <div style={{ padding: '20px' }}>
       {/* <h2>CTC Breakdown</h2> */}
+      <Row gutter={16} align="middle" style={{ marginBottom: 12 }}>
+        <Col span={12}>
+          <Form.Item label="PF Rule" style={{ marginBottom: 0 }}>
+            <Select
+              value={pfRule}
+              onChange={(v) => {
+                setPfRule(v)
+                if (lastSalary != null) handleCTCChange(lastSalary, v)
+              }}
+            >
+              {Object.entries(PF_RULES).map(([value, r]) => (
+                <Select.Option key={value} value={value}>
+                  {r.label}
+                </Select.Option>
+              ))}
+            </Select>
+          </Form.Item>
+        </Col>
+        <Col span={12}>
+          {pfEmployee != null && (
+            <>
+              <Tag color="default">Employee PF ₹ {pfEmployee.toLocaleString('en-IN')}</Tag>
+              <Tag color="default">Employer EPF ₹ {Number(salarydata?.epf || 0).toLocaleString('en-IN')}</Tag>
+            </>
+          )}
+        </Col>
+      </Row>
       <Table
         dataSource={viewSalaryBreakup}
         columns={columns}

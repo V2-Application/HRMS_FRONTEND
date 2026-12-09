@@ -343,6 +343,16 @@ const fullMenuList = [
         name: 'Document Generate',
         to: '/employees/document_generate',
       },
+      {
+        component: CNavItem,
+        name: 'Generate Appointment Letter',
+        to: '/employees/generate-appointment-letter',
+      },
+      {
+        component: CNavItem,
+        name: 'Employee Movement',
+        to: '/employees/employee-movement',
+      },
     ],
   },
   {
@@ -638,6 +648,11 @@ const fullMenuList = [
       },
       {
         component: CNavItem,
+        name: 'Store State Mapping',
+        to: '/master/store-state-mapping',
+      },
+      {
+        component: CNavItem,
         name: 'Seat',
         to: '/master/seat',
       },
@@ -680,6 +695,78 @@ const fullMenuList = [
         component: CNavItem,
         name: 'Leave Master',
         to: '/master/leave',
+      },
+      {
+        // The name MUST match the RBAC submodule name "Role Master" exactly --
+        // buildMenuFromPermissions matches nav items to permitted submodules by
+        // name, and that submodule is granted to IT Superadmin only.
+        component: CNavItem,
+        name: 'Role Master',
+        to: '/master/role',
+      },
+    ],
+  },
+  {
+    component: CNavGroup,
+    name: 'Official Visit',
+    to: '/official-visit',
+    icon: <CIcon icon={cilCalendarCheck} customClassName="nav-icon" />,
+    items: [
+      {
+        component: CNavItem,
+        name: 'Official Visit',
+        to: '/official-visit',
+      },
+      {
+        component: CNavItem,
+        name: 'Official Visit Approval',
+        to: '/official-visit-approval',
+      },
+      {
+        component: CNavItem,
+        name: 'Official Visit Admin',
+        to: '/official-visit-admin',
+      },
+    ],
+  },
+  {
+    component: CNavGroup,
+    name: 'V2 Pathshala',
+    to: '/v2-pathshala',
+    icon: <CIcon icon={cilLibrary} customClassName="nav-icon" />,
+    items: [
+      {
+        component: CNavItem,
+        name: 'Registration Form',
+        to: '/v2-pathshala/registration-form',
+      },
+      {
+        component: CNavItem,
+        name: 'Registrations',
+        to: '/v2-pathshala/registrations',
+      },
+    ],
+  },
+  {
+    component: CNavGroup,
+    name: 'Access Control',
+    to: '/access-control',
+    icon: <CIcon icon={cilSettings} customClassName="nav-icon" />,
+    items: [
+      {
+        component: CNavItem,
+        name: 'User Access Control',
+        to: '/user-access-control',
+      },
+      {
+        component: CNavItem,
+        name: 'Regularize Access',
+        to: '/regularize-access',
+      },
+      {
+        component: CNavItem,
+        name: 'Geofence Access',
+        to: '/geofence-access',
       },
     ],
   },
@@ -832,6 +919,11 @@ const fullMenuList = [
         component: CNavItem,
         name: 'Medical Card',
         to: '/medical-card',
+      },
+      {
+        component: CNavItem,
+        name: 'Bank Verification',
+        to: '/bank-verification',
       },
     ],
   },
@@ -1088,6 +1180,16 @@ const fullMenuList = [
         name: 'Salary Slips',
         to: '/sldetails-view-downlasf1oad-salary-slips',
       },
+      {
+        component: CNavItem,
+        name: 'Salary Slips V2',
+        to: '/salary-slips-v2',
+      },
+      {
+        component: CNavItem,
+        name: 'Salary Slips V2 Upload',
+        to: '/salary-slips-v2-upload',
+      },
       // {
       //   component: CNavItem,
       //   name: 'Salary Recalculate',
@@ -1188,6 +1290,11 @@ const fullMenuList = [
         name: 'F&F',
         to: '/fnf',
       },
+      {
+        component: CNavItem,
+        name: 'NOC Review',
+        to: '/noc-review',
+      },
     ],
   },
   {
@@ -1225,6 +1332,11 @@ const fullMenuList = [
         component: CNavItem,
         name: 'Attendance Logs',
         to: '/attendance-logs',
+      },
+      {
+        component: CNavItem,
+        name: 'RBAC Change History',
+        to: '/rbac-change-history',
       },
       // {
       //   component: CNavItem,

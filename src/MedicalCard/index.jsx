@@ -14,6 +14,7 @@ import {
   Typography,
   Upload,
   Alert,
+  Progress,
 } from 'antd'
 import {
   ReloadOutlined,
@@ -24,8 +25,14 @@ import {
   CloudUploadOutlined,
 } from '@ant-design/icons'
 import axiosInstance from '../services/axiosInstance'
+import JSZip from 'jszip'
 
 const { Title, Text } = Typography
+
+// Upload PDFs in small batches (multiple requests) instead of one giant request.
+// Keeps every request well under the IIS request-size limit, so a ZIP/selection
+// of 1000+ medical cards never triggers HTTP 413 (Content Too Large).
+const BULK_BATCH_SIZE = 10
 
 const baseUrl = import.meta.env.VITE_API_URL
 
@@ -57,36 +64,141 @@ export default function MedicalCardAdmin({ ecodeProp, embedded = false } = {}) {
   const [bulkLoading, setBulkLoading] = useState(false)
   const [bulkResult, setBulkResult] = useState(null)
   const [bulkSkipReparse, setBulkSkipReparse] = useState(true)
+  const [bulkProgress, setBulkProgress] = useState(null) // { done, total, phase }
+
+  // Split the user's selection into what the browser can expand itself and what
+  // the server has to expand.
+  //
+  //   pdfs      — loose PDFs, plus PDFs pulled out of any ZIP by JSZip, so they
+  //               can be re-batched into small requests instead of one huge one.
+  //   archives  — everything else (.7z, .rar, .tar, .gz). JSZip only reads ZIP,
+  //               and the insurer now ships .7z, so these go up untouched and the
+  //               API unpacks them (SharpCompress). Sent whole, one per request.
+  const splitSelection = async (rawFiles) => {
+    const pdfs = []
+    const archives = []
+    for (const f of rawFiles) {
+      const name = (f.name || '').toLowerCase()
+      if (name.endsWith('.pdf')) {
+        pdfs.push(f)
+      } else if (name.endsWith('.zip')) {
+        const zip = await JSZip.loadAsync(f)
+        const entries = Object.values(zip.files).filter((e) => !e.dir && /\.pdf$/i.test(e.name))
+        for (const entry of entries) {
+          const blob = await entry.async('blob')
+          // Strip any folder path inside the zip — the basename carries the Ecode.
+          const base = entry.name.split('/').pop()
+          pdfs.push(new File([blob], base, { type: 'application/pdf' }))
+        }
+      } else {
+        archives.push(f)
+      }
+    }
+    return { pdfs, archives }
+  }
 
   const submitBulkUpload = async () => {
     if (bulkFiles.length === 0) {
-      message.warning('Pick one or more PDFs (or a ZIP) first.')
+      message.warning('Pick one or more PDFs (or an archive) first.')
       return
     }
     setBulkLoading(true)
     setBulkResult(null)
+    setBulkProgress({ done: 0, total: 0, phase: 'Reading files…' })
+
     try {
-      const fd = new FormData()
-      bulkFiles.forEach((f) => fd.append('files', f.originFileObj || f))
-      const res = await axiosInstance.post(
-        `/api/MedicalCard/bulk-upload?skipReparse=${bulkSkipReparse}`,
-        fd,
-        {
-          headers: { 'Content-Type': 'multipart/form-data' },
-          // Big imports can take many minutes; disable axios timeout for this call.
-          timeout: 0,
-          maxContentLength: Infinity,
-          maxBodyLength: Infinity,
-        },
-      )
-      setBulkResult(res?.data?.result || null)
-      message.success(
-        `Uploaded ${res?.data?.result?.savedCount ?? 0} / ${res?.data?.result?.totalFiles ?? 0} file(s).`,
-      )
+      // 1) Split the selection: PDFs (incl. those unzipped here) vs archives the
+      //    server must open.
+      const rawFiles = bulkFiles.map((f) => f.originFileObj || f)
+      const { pdfFiles, archiveFiles } = await splitSelection(rawFiles).then((r) => ({
+        pdfFiles: r.pdfs,
+        archiveFiles: r.archives,
+      }))
+
+      if (pdfFiles.length === 0 && archiveFiles.length === 0) {
+        message.warning('No PDFs or archives found in the selection.')
+        setBulkProgress(null)
+        return
+      }
+
+      // 2) Batch the PDFs; each archive is its own single-file batch, since the
+      //    server expands it into however many PDFs it holds.
+      const batches = []
+      for (let i = 0; i < pdfFiles.length; i += BULK_BATCH_SIZE) {
+        batches.push(pdfFiles.slice(i, i + BULK_BATCH_SIZE))
+      }
+      archiveFiles.forEach((a) => batches.push([a]))
+
+      // Aggregate the per-batch results into one combined summary.
+      const agg = {
+        totalFiles: 0,
+        savedCount: 0,
+        skippedCount: 0,
+        cardsParsed: 0,
+        errors: [],
+        items: [],
+      }
+
+      // An archive counts as one unit of progress here — how many PDFs are inside
+      // is only known once the server has opened it.
+      const progressTotal = pdfFiles.length + archiveFiles.length
+      let sentUnits = 0
+      setBulkProgress({ done: 0, total: progressTotal, phase: 'Uploading…' })
+
+      for (let b = 0; b < batches.length; b++) {
+        const batch = batches[b]
+        const fd = new FormData()
+        batch.forEach((file) => fd.append('files', file))
+
+        try {
+          const res = await axiosInstance.post(
+            `/api/MedicalCard/bulk-upload?skipReparse=${bulkSkipReparse}`,
+            fd,
+            {
+              headers: { 'Content-Type': 'multipart/form-data' },
+              timeout: 0,
+              maxContentLength: Infinity,
+              maxBodyLength: Infinity,
+            },
+          )
+          const r = res?.data?.result
+          if (r) {
+            agg.totalFiles += r.totalFiles || 0
+            agg.savedCount += r.savedCount || 0
+            agg.skippedCount += r.skippedCount || 0
+            agg.cardsParsed += r.cardsParsed || 0
+            if (Array.isArray(r.errors)) agg.errors.push(...r.errors)
+            if (Array.isArray(r.items)) agg.items.push(...r.items)
+          }
+        } catch (err) {
+          // Don't abort the whole import if one batch fails — record and move on.
+          const msg = err?.response?.data?.message || err?.message || 'Batch failed'
+          batch.forEach((file) =>
+            agg.items.push({ fileName: file.name, ecode: '', saved: false, error: msg }),
+          )
+          agg.errors.push(`Batch ${b + 1}/${batches.length}: ${msg}`)
+        }
+
+        // Count what has actually been sent, not batch-index × batch-size — the
+        // archive batches hold one file each, so scaling by BULK_BATCH_SIZE would
+        // run the bar past 100%.
+        sentUnits += batch.length
+        setBulkProgress({
+          done: Math.min(sentUnits, progressTotal),
+          total: progressTotal,
+          phase: `Uploading… (batch ${b + 1}/${batches.length})`,
+        })
+        // Reflect progress live in the result panel as batches complete.
+        setBulkResult({ ...agg })
+      }
+
+      setBulkResult(agg)
+      message.success(`Uploaded ${agg.savedCount} / ${agg.totalFiles} file(s) in ${batches.length} batch(es).`)
     } catch (err) {
-      message.error(err?.response?.data?.message || 'Bulk upload failed.')
+      message.error(err?.message || 'Bulk upload failed.')
     } finally {
       setBulkLoading(false)
+      setBulkProgress(null)
     }
   }
 
@@ -389,7 +501,7 @@ export default function MedicalCardAdmin({ ecodeProp, embedded = false } = {}) {
           type="info"
           showIcon
           style={{ marginBottom: 12 }}
-          message="Drop loose PDFs or a ZIP containing PDFs. Each PDF's filename (without extension) must be the employee Ecode — e.g. V00362.pdf → V00362."
+          message="Drop loose PDFs or an archive of PDFs (.zip, .7z, .rar, .tar, .gz). The Ecode is read out of each PDF's filename — V00362.pdf and V00362_family.pdf both map to V00362."
         />
 
         <div
@@ -431,7 +543,7 @@ export default function MedicalCardAdmin({ ecodeProp, embedded = false } = {}) {
         <div className="mc-bulk-dragger">
           <Upload.Dragger
             multiple
-            accept=".pdf,.zip,application/pdf,application/zip,application/x-zip-compressed"
+            accept=".pdf,.zip,.7z,.rar,.tar,.gz,.tgz,application/pdf,application/zip,application/x-zip-compressed,application/x-7z-compressed,application/vnd.rar,application/x-tar,application/gzip"
             beforeUpload={() => false}
             fileList={bulkFiles}
             onChange={({ fileList }) => setBulkFiles(fileList)}
@@ -441,16 +553,35 @@ export default function MedicalCardAdmin({ ecodeProp, embedded = false } = {}) {
               <CloudUploadOutlined />
             </p>
             <p className="ant-upload-text" style={{ margin: 0 }}>
-              Click or drag PDFs or a ZIP here
+              Click or drag PDFs or an archive here
             </p>
             <p
               className="ant-upload-hint"
               style={{ marginTop: 4, paddingInline: 16, fontSize: 12 }}
             >
-              PDF filename = Ecode. Unknown ecodes are skipped, not failed. ZIPs are unpacked server-side.
+              Ecode is taken from the PDF filename (suffixes like _family are ignored). Unknown
+              ecodes are skipped, not failed. ZIPs are unpacked in the browser; .7z / .rar / .tar /
+              .gz are unpacked server-side.
             </p>
           </Upload.Dragger>
         </div>
+
+        {bulkProgress && (
+          <div style={{ marginTop: 16 }}>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              {bulkProgress.phase}
+            </Text>
+            <Progress
+              percent={
+                bulkProgress.total > 0
+                  ? Math.round((bulkProgress.done / bulkProgress.total) * 100)
+                  : 0
+              }
+              status="active"
+              format={() => `${bulkProgress.done}/${bulkProgress.total}`}
+            />
+          </div>
+        )}
 
         {bulkResult && (
           <div style={{ marginTop: 16 }}>

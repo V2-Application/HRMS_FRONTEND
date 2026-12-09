@@ -112,6 +112,15 @@ export default function EmployeesUploadModal({ isVisible, setIsVisible, refreshD
             * Download, fill out, then upload the sample Excel file.
           </Paragraph>
 
+          {/* The sample ships with a trailing "Role" column that only IT Superadmin
+              may upload. Everyone else has to delete that column, so say it here
+              rather than letting them find out via a 403 after filling the sheet. */}
+          <Paragraph type="secondary" style={{ fontSize: 12 }}>
+            * The last column, &quot;Role&quot;, can only be uploaded by IT Superadmin. If you are
+            not IT Superadmin, delete that column before uploading. Leaving a cell blank keeps
+            the employee&apos;s existing Role.
+          </Paragraph>
+
           {mode === 'insert' && (
             <Paragraph type="secondary" style={{ fontSize: 12 }}>
               * For new employees, leave "Employee Code" column empty. It will be auto-generated
@@ -153,16 +162,26 @@ export default function EmployeesUploadModal({ isVisible, setIsVisible, refreshD
             3. Fill out the downloaded sheet and then upload it here.
           </Paragraph>
           <Paragraph style={{ marginBottom: 4 }}>
-            4. "Sub-Department 1/2/3" (last 3 columns) are optional. If filled, the names must
-            match the department's sub-department hierarchy; otherwise they're skipped and reported.
+            4. "Sub-Department 1/2/3" are optional. If filled, the names must match the
+            department's sub-department hierarchy; otherwise they're skipped and reported.
+          </Paragraph>
+          <Paragraph style={{ marginBottom: 4 }}>
+            5. "Date of Joining" and "Last Working Day" (last column) both update the employee.
+            Use DD-MM-YYYY. Leave a date blank to keep the existing value; a Last Working Day
+            cannot be earlier than the Date of Joining.
+          </Paragraph>
+          <Paragraph style={{ marginBottom: 4 }}>
+            6. &quot;Company&quot; sets the employee&apos;s company group: V2R, V2S,
+            PT, CT, Aquatica or V2 Pathshala (capitals / spaces don&apos;t matter). Leave it blank to keep
+            the existing company; an unknown name is listed in the result and that cell is skipped.
           </Paragraph>
           {mode === 'insert' && (
             <>
               <Paragraph style={{ marginBottom: 4 }}>
-                4. Company and Mobile columns are required for new employees.
+                7. Company and Mobile columns are required for new employees.
               </Paragraph>
               <Paragraph style={{ marginBottom: 4 }}>
-                5. Employee Code will be auto-generated (e.g., E0001 for Aquatica).
+                8. Employee Code will be auto-generated (e.g., E0001 for Aquatica).
               </Paragraph>
             </>
           )}

@@ -12,6 +12,12 @@ const ProcessedSalaryRequest1 = React.lazy(
   () => import('./components/payroll/ProcessSalaryRequest1'),
 )
 const DocumentGenerate = React.lazy(() => import('./components/payroll/DocumentGenerate'))
+const GenerateAppointmentLetter = React.lazy(() =>
+  import('./components/employee/GenerateAppointmentLetter/GenerateAppointmentLetter'),
+)
+const EmployeeMovement = React.lazy(() =>
+  import('./components/employee/EmployeeMovement/EmployeeMovement'),
+)
 const ApplicationForm = React.lazy(() => import('./employees/ApplicationForm'))
 const InterviewForm = React.lazy(() => import('./components/form/InterviewForm '))
 
@@ -48,8 +54,27 @@ const ManagerEmpLeaveList = React.lazy(
 )
 const EmployeesList = React.lazy(() => import('./employees/EmployeesList'))
 const GapReports = React.lazy(() => import('./views/reports/GapReports'))
+const PtaxPolicy = React.lazy(() => import('./uploaders/PolicyMaster/PtaxPolicy'))
+const LwfPolicy = React.lazy(() => import('./uploaders/PolicyMaster/LwfPolicy'))
 const StoreReportingManager = React.lazy(() => import('./views/admin/StoreReportingManager'))
 const DeptDesignationMap = React.lazy(() => import('./views/masters/DeptDesignationMap'))
+const BiomaxAttendanceLocationMap = React.lazy(
+  () => import('./views/masters/BiomaxAttendanceLocationMap'),
+)
+const LeaveClosingBalance = React.lazy(() => import('./views/masters/LeaveClosingBalance'))
+const OfficialVisit = React.lazy(() => import('./views/officialvisit/OfficialVisit'))
+const OfficialVisitApproval = React.lazy(
+  () => import('./views/officialvisit/OfficialVisitApproval'),
+)
+const OfficialVisitAdmin = React.lazy(() => import('./views/masters/OfficialVisitAdmin'))
+const LocationStateMap = React.lazy(() => import('./views/masters/LocationStateMap'))
+const PathshalaRegistrations = React.lazy(
+  () => import('./views/v2pathshala/PathshalaRegistrations'),
+)
+const UserAccessControl = React.lazy(() => import('./views/useraccess/UserAccessControl'))
+const RegularizeAccess = React.lazy(() => import('./views/accesswindow/RegularizeAccess'))
+const GeofenceAccess = React.lazy(() => import('./views/accesswindow/GeofenceAccess'))
+const CandidateRegistrationForm = React.lazy(() => import('./employees/CandidateRegistrationForm'))
 const EmployeesTransferList = React.lazy(() => import('./employees/EmployeeTansferApprovals'))
 const MasterData = React.lazy(() => import('./views/pages/Masters/Master'))
 const PFMaster = React.lazy(() => import('./views/pages/Masters/PFMaster'))
@@ -63,6 +88,9 @@ const LeavesMaster = React.lazy(() => import('./views/pages/Masters/LeaveMaster'
 const StoreAdd = React.lazy(() => import('../src/components/store/StoreAdd'))
 const StoreList = React.lazy(() => import('../src/components/store/StoreList'))
 const ApplicantList = React.lazy(() => import('../src/components/applicant/ApplicantList'))
+const GenerateOfferLetter = React.lazy(
+  () => import('./components/applicant/GenerateOfferLetter/GenerateOfferLetter'),
+)
 const AddNewEmploye = React.lazy(() => import('../src/employees/AddNewEmployee'))
 const Interviews = React.lazy(() => import('./views/pages/Interviewer/InterviewsList'))
 const StoreLocations = React.lazy(() => import('./views/pages/Masters/SeatMaster'))
@@ -210,6 +238,8 @@ const ESI = React.lazy(() => import('./SalaryMasters/ESI'))
 const GratuityBonus = React.lazy(() => import('./SalaryMasters/GratuityBonus'))
 
 const SalarySlips = React.lazy(() => import('./components/payroll/SalarySlips'))
+const SalarySlipsV2 = React.lazy(() => import('./components/payroll/SalarySlipsV2'))
+const SalarySlipV2Upload = React.lazy(() => import('./components/payroll/SalarySlipV2Upload'))
 
 const LocEmp = React.lazy(() => import('./SalaryNew/LocEmp'))
 const SalaryStatus = React.lazy(() => import('./SalaryNew/SalaryStatus'))
@@ -256,7 +286,11 @@ const EmployeeChangeLogs = React.lazy(
 const AttendanceChangeLogs = React.lazy(
   () => import('./components/AttendanceChangeLog/AttendanceChangeLog'),
 )
+const RbacChangeHistory = React.lazy(
+  () => import('./components/RbacChangeHistory/RbacChangeHistory'),
+)
 const ShiftMasterCrud = React.lazy(() => import('./ShiftMaster/ShiftMasterCrud'))
+const RoleMasterCrud = React.lazy(() => import('./RoleMaster/RoleMasterCrud'))
 const VendorForm = React.lazy(() => import('./VendorModule/VendorForm'))
 const ManpowerForm = React.lazy(() => import('./VendorModule/ManpowerForm'))
 const VendorList = React.lazy(() => import('./VendorModule/VendorList'))
@@ -268,10 +302,12 @@ const RetentionBonus = React.lazy(() => import('./uploaders/RetentionBonus'))
 const LastMonthSalary = React.lazy(() => import('./uploaders/LastMonthSalary'))
 const AddWeeklyOff = React.lazy(() => import('./components/Attandence/WeeklyOff'))
 
-const BvgForm = React.lazy(() => import('./BGV/BvgForm'));
-const BvgCandidateList =  React.lazy(() => import('./BGV/BvgCandidateList'));
+const BvgForm = React.lazy(() => import('./BGV/BvgForm'))
+const BvgCandidateList = React.lazy(() => import('./BGV/BvgCandidateList'))
 
 const MedicalCardAdmin = React.lazy(() => import('./MedicalCard'))
+const BankVerification = React.lazy(() => import('./BankVerification'))
+const NocReview = React.lazy(() => import('./NocReview'))
 
 const routes = [
   {
@@ -296,22 +332,16 @@ const routes = [
   {
     path: '/BGV',
     exact: true,
-    name: "BGV",
+    name: 'BGV',
     element: BvgCandidateList,
-    roles: [
-      'HR',
-      'IT Superadmin'
-    ],
+    roles: ['HR', 'IT Superadmin'],
   },
   {
     path: '/BGV/verify/:id',
     exact: true,
-    name: "BGV",
+    name: 'BGV',
     element: BvgForm,
-    roles: [
-      'Audit',
-      'IT Superadmin'
-    ],
+    roles: ['Audit', 'IT Superadmin'],
   },
   {
     path: '/openings',
@@ -420,6 +450,23 @@ const routes = [
     roles: ['Master', 'HR'],
   },
   {
+    // Appointment letter with the offer letter's salary calculation (v4 + store MW)
+    // and the old appointment letter template. Access is set in RBAC
+    // (SubModule 'Generate Appointment Letter').
+    path: '/employees/generate-appointment-letter',
+    exact: true,
+    name: 'Generate Appointment Letter',
+    element: GenerateAppointmentLetter,
+    roles: ['Master', 'HR', 'SuperAdmin', 'IT Superadmin'],
+  },
+  {
+    path: '/employees/employee-movement',
+    exact: true,
+    name: 'Employee Movement',
+    element: EmployeeMovement,
+    roles: ['Master', 'HR', 'HR-HEAD', 'SuperAdmin', 'IT Superadmin'],
+  },
+  {
     path: '/bank-paid',
     exact: true,
     name: 'Paid By Bank',
@@ -479,6 +526,37 @@ const routes = [
       'RegionalManager',
       'Zone',
     ],
+  },
+  {
+    // Salary Slips V2: data from dbo.tblSalarySlipData (month-wise uploader).
+    // Access is decided by RBAC (SubModule 'Salary Slips V2'), like every other page.
+    path: '/salary-slips-v2',
+    exact: true,
+    name: 'Salary Slips V2',
+    element: SalarySlipsV2,
+    roles: [
+      'Audit',
+      'HR',
+      'Employee',
+      'RetailHead',
+      'ClusterManager',
+      'StoreHR',
+      'SuperAdmin',
+      'Master',
+      'Finance',
+      'RegionalManager',
+      'Zone',
+      'IT Superadmin',
+    ],
+  },
+  {
+    // Month-wise uploader for Salary Slips V2. Who may open it is set in RBAC
+    // (SubModule 'Salary Slips V2 Upload'); the upload API checks the same route.
+    path: '/salary-slips-v2-upload',
+    exact: true,
+    name: 'Salary Slips V2 Upload',
+    element: SalarySlipV2Upload,
+    roles: ['Master', 'SuperAdmin', 'IT Superadmin'],
   },
   {
     path: '/salary-control-panel',
@@ -624,6 +702,14 @@ const routes = [
     roles: ['Master'],
   },
   {
+    // Visibility is RBAC-driven: the "Role Master" submodule is granted to
+    // IT Superadmin only, so both the nav item and the API page guard follow
+    // RBAC rather than a hardcoded role list here.
+    path: '/master/role',
+    name: 'Role Master',
+    element: RoleMasterCrud,
+  },
+  {
     path: '/master/machine',
     name: 'Machine',
     element: MachineMaster,
@@ -740,6 +826,12 @@ const routes = [
     roles: ['Audit', 'HR', 'Employee', 'ClusterManager', 'StoreHR', 'SuperAdmin', 'Master'],
   },
   {
+    path: '/applicant/generate-offer-letter',
+    name: 'Generate Offer Letter',
+    element: GenerateOfferLetter,
+    roles: ['HR', 'SuperAdmin', 'Master', 'IT Superadmin'],
+  },
+  {
     path: '/applicant/add_new/:id',
     name: 'Update Employee',
     element: EmployeeProfile,
@@ -816,6 +908,16 @@ const routes = [
     element: GapReports,
   },
   {
+    path: '/ptax-policy',
+    name: 'PTax Policy',
+    element: PtaxPolicy,
+  },
+  {
+    path: '/lwf-policy',
+    name: 'LWF Policy',
+    element: LwfPolicy,
+  },
+  {
     path: '/store-reporting-manager',
     name: 'Store Reporting Manager',
     element: StoreReportingManager,
@@ -824,6 +926,74 @@ const routes = [
     path: '/master/designation-mapping',
     name: 'Designation Mapping',
     element: DeptDesignationMap,
+  },
+  {
+    path: '/master/biomax-attendance-location-mapping',
+    name: 'Biomax Attendance Location Mapping',
+    element: BiomaxAttendanceLocationMap,
+  },
+  {
+    path: '/uploaders/leave-closing-balance',
+    name: 'Leave Closing Balance',
+    element: LeaveClosingBalance,
+    roles: ['IT Superadmin'],
+  },
+  {
+    // Open to every authenticated user (self-service apply + history) -- no RBAC row exists for
+    // this route, so RoutePermissionGuard's fail-open behavior lets it through for anyone.
+    path: '/official-visit',
+    name: 'Official Visit',
+    element: OfficialVisit,
+  },
+  {
+    // Separate manager-approval page (mirrors Geofence's split). Also open to all -- the query
+    // itself scopes to "requests where I am the reporting manager", so a non-manager just sees
+    // an empty queue.
+    path: '/official-visit-approval',
+    name: 'Official Visit Approval',
+    element: OfficialVisitApproval,
+  },
+  {
+    path: '/official-visit-admin',
+    name: 'Official Visit Admin',
+    element: OfficialVisitAdmin,
+    roles: ['IT Superadmin'],
+  },
+  {
+    path: '/master/store-state-mapping',
+    name: 'Store State Mapping',
+    element: LocationStateMap,
+    roles: ['IT Superadmin'],
+  },
+  {
+    path: '/v2-pathshala/registrations',
+    name: 'V2 Pathshala Registrations',
+    element: PathshalaRegistrations,
+    roles: ['IT Superadmin'],
+  },
+  {
+    path: '/user-access-control',
+    name: 'User Access Control',
+    element: UserAccessControl,
+    roles: ['IT Superadmin'],
+  },
+  {
+    path: '/regularize-access',
+    name: 'Regularize Access',
+    element: RegularizeAccess,
+    roles: ['IT Superadmin'],
+  },
+  {
+    path: '/geofence-access',
+    name: 'Geofence Access',
+    element: GeofenceAccess,
+    roles: ['IT Superadmin'],
+  },
+  {
+    path: '/v2-pathshala/registration-form',
+    name: 'V2 Pathshala Registration Form',
+    element: CandidateRegistrationForm,
+    roles: ['IT Superadmin'],
   },
   {
     path: '/employees/emp-transfer',
@@ -1542,9 +1712,9 @@ const routes = [
   },
   {
     path: '/fnf/detail/:id',
-    naem: "F&F Detail",
+    naem: 'F&F Detail',
     element: FNFDetail,
-    roles: ['Master']
+    roles: ['Master'],
   },
   {
     path: '/holiday-master/groups',
@@ -1631,6 +1801,12 @@ const routes = [
     roles: ['IT Superadmin'],
   },
   {
+    path: '/rbac-change-history',
+    name: 'RBAC Change History',
+    element: RbacChangeHistory,
+    roles: ['IT Superadmin'],
+  },
+  {
     path: '/Bonus-Mapping',
     name: 'Bonus Mapping',
     element: BonusMapping,
@@ -1712,6 +1888,16 @@ const routes = [
     path: '/medical-card',
     name: 'Medical Cards',
     element: MedicalCardAdmin,
+  },
+  {
+    path: '/bank-verification',
+    name: 'Bank Verification',
+    element: BankVerification,
+  },
+  {
+    path: '/noc-review',
+    name: 'NOC Review',
+    element: NocReview,
   },
 ]
 

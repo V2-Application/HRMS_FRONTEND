@@ -453,6 +453,8 @@ const SalaryRecalculate = () => {
     reasonid,
     abscondingReasonId,
     blackListReasonId,
+    dateOfLeaving,
+    terminationTypeId,
   ) => {
     const newFormData = new FormData()
     newFormData.append('id', id)
@@ -460,6 +462,8 @@ const SalaryRecalculate = () => {
     newFormData.append('remarks', remarks)
     newFormData.append('leavingDate', leavingDate)
     newFormData.append('lastUpdatedBy', ecode)
+    // optional Date of Leaving from the popup -> employee master DOL (blank = existing process)
+    if (status !== 'true' && dateOfLeaving) newFormData.append('dateOfLeaving', dateOfLeaving)
     if (reasonid) {
       newFormData.append('reasonid', reasonid)
     }
@@ -470,6 +474,10 @@ const SalaryRecalculate = () => {
     if (blackListReasonId) {
       newFormData.append('blackListReasonId', blackListReasonId)
       newFormData.append('resignationTypeId', 10)
+    }
+    // Termination option in the popup -> tblResignationType 3 (Termination)
+    if (status !== 'true' && terminationTypeId && !abscondingReasonId && !blackListReasonId) {
+      newFormData.append('resignationTypeId', terminationTypeId)
     }
 
     if (attachments.length > 0) {
@@ -963,6 +971,8 @@ const SalaryRecalculate = () => {
             data?.reason,
             data?.abscondingReasonId,
             data?.blackListReasonId,
+            data?.dateOfLeaving,
+            data?.resignationTypeId,
           )
           setModalVisible(false)
         }}

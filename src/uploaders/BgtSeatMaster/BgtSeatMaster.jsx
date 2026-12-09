@@ -12,6 +12,8 @@ import {
   Checkbox,
   Tabs,
   Grid,
+  Select,
+  Modal,
 } from 'antd'
 import {
   DeleteOutlined,
@@ -434,7 +436,7 @@ const BgtSeatMaster = () => {
                 textAlign: 'center',
               }}
             >
-              {record.bgtReportingDesig || '-'}
+              {record.actualReportingDesig || '-'}
             </div>
           </div>
         </div>
@@ -644,14 +646,15 @@ const BgtSeatMaster = () => {
       bgtSal += toNum(r?.salarY_BGT)
     }
 
-    const shortExcessValue = Math.abs(bgtManpower - actManpower)
-    const isBgtGreater = bgtManpower > actManpower
+    // Bgt - Act: positive => Short (fewer people than budget), negative => Excess (more people than budget).
+    const manpowerDiff = bgtManpower - actManpower
+    const shortExcessValue = Math.abs(manpowerDiff)
 
     return [
       { label: 'Locs', value: uniqueLocs.size },
       { label: 'Bgt Manpower', value: bgtManpower },
       { label: 'Act Manpower', value: actManpower },
-      { label: isBgtGreater ? 'Excess' : 'Short', value: shortExcessValue },
+      { label: manpowerDiff < 0 ? 'Excess' : 'Short', value: shortExcessValue },
       { label: 'Desg. Excess', value: excess },
       { label: 'Desg. Short', value: short },
       { label: 'Bgt Sal', value: bgtSal },
@@ -724,7 +727,7 @@ const BgtSeatMaster = () => {
               'fullName',
               'reportEcode',
               'reportFullName',
-              'bgtReportingDesig',
+              'actualReportingDesig',
               'active',
               'subDepartment1',
               'subDepartment2',
@@ -817,11 +820,14 @@ const BgtSeatMaster = () => {
   }, [filteredData, textFilters])
 
   /** ====== TAB SPLIT ====== */
-  const RH_CODE = 'RH01'
+  // HO tab covers RH01 + RH02; both are excluded from Active/HUB-DC/UPC tabs (which use !codeIsRH).
+  const RH_CODES = new Set(['RH01', 'RH02'])
   const codeIsRH = (v) =>
-    String(v ?? '')
-      .trim()
-      .toUpperCase() === RH_CODE
+    RH_CODES.has(
+      String(v ?? '')
+        .trim()
+        .toUpperCase(),
+    )
 
   // ✅ HUB/DC definitions
   const HUB_DC_CODES = useMemo(
@@ -944,11 +950,15 @@ const BgtSeatMaster = () => {
   }
 
   // Build the precise delete identifier for a seat row.
+  // seatOrStatus is a DISPLAY column -- for vacant seats it now reads
+  // "<SEAT_MASTER_NO> (VACANT)" (see proc_BGTSEATMASTER), so strip that suffix
+  // to recover the raw SEAT_MASTER_NO the backend matches against, otherwise
+  // the delete silently matches 0 rows.
   const toSeatDeleteItem = (r) => ({
     stCode: r?.stCode,
     deptSno: String(r?.departmentId ?? ''),
     desgSno: String(r?.designationId ?? ''),
-    seatNo: r?.seatOrStatus,
+    seatNo: String(r?.seatOrStatus ?? '').replace(/\s*\(VACANT\)\s*$/i, ''),
   })
   const isExcessRow = (r) => String(r?.seatOrStatus).toLowerCase().trim() === 'excess'
 
@@ -973,6 +983,136 @@ const BgtSeatMaster = () => {
       message.error(error?.response?.data?.message || 'Error deleting bgt seat')
     }
   }
+
+  /** Delete ALL budget seats for one or more stores (LOC_CODE list). Server backs up the rows first. */
+  const handleDeleteByStore = async (locCodes) => {
+    const codes = (Array.isArray(locCodes) ? locCodes : [locCodes]).filter(Boolean)
+    if (codes.length === 0) {
+      message.warning('Select at least one store first.')
+      return
+    }
+    try {
+      const response = await axiosInstance.post('/api/BgtSeatMaster/DeleteByStore', codes)
+      if (response?.status === 200) {
+        message.success(
+          response?.data?.message || `Deleted all budget seats for ${codes.length} store(s)`,
+        )
+        fetchData()
+        setSelectedRowKeys([])
+        setSelectedRows([])
+      }
+    } catch (error) {
+      console.error('error deleting store bgt: ', error)
+      message.error(error?.response?.data?.message || 'Error deleting store budget seats')
+    }
+  }
+
+  /** Delete EVERY budget seat (whole table). Server backs up the full table first. */
+  const handleDeleteAll = async () => {
+    try {
+      const response = await axiosInstance.post(`/api/BgtSeatMaster/DeleteAll?confirm=DELETEALL`)
+      if (response?.status === 200) {
+        message.success(response?.data?.message || 'Deleted all budget seats')
+        fetchData()
+        setSelectedRowKeys([])
+        setSelectedRows([])
+      }
+    } catch (error) {
+      console.error('error deleting all bgt: ', error)
+      message.error(error?.response?.data?.message || 'Error deleting all budget seats')
+    }
+  }
+
+  /**
+   * Count what a department delete would remove, without deleting anything.
+   * Stores are optional -- an empty list means pan-India for those departments.
+   */
+  const handlePreviewDeleteByDepartment = async (deptSnos, locCodes) => {
+    const response = await axiosInstance.post('/api/BgtSeatMaster/PreviewDeleteByDepartment', {
+      deptSnos: (deptSnos || []).map(Number).filter(Boolean),
+      locCodes: (locCodes || []).filter(Boolean),
+    })
+    return response?.data?.data ?? null
+  }
+
+  /**
+   * Delete budget seats by department. With no store selected this deletes the department's
+   * seats across every store (pan-India); with stores selected it is limited to those stores.
+   * Server backs the affected rows up to a timestamped table first.
+   */
+  const handleDeleteByDepartment = async (deptSnos, locCodes) => {
+    const depts = (deptSnos || []).map(Number).filter(Boolean)
+    if (depts.length === 0) {
+      message.warning('Select at least one department first.')
+      return false
+    }
+    try {
+      const response = await axiosInstance.post('/api/BgtSeatMaster/DeleteByDepartment', {
+        deptSnos: depts,
+        locCodes: (locCodes || []).filter(Boolean),
+      })
+      if (response?.status === 200) {
+        message.success(response?.data?.message || 'Deleted department budget seats')
+        fetchData()
+        setSelectedRowKeys([])
+        setSelectedRows([])
+        return true
+      }
+      return false
+    } catch (error) {
+      console.error('error deleting department bgt: ', error)
+      message.error(error?.response?.data?.message || 'Error deleting department budget seats')
+      return false
+    }
+  }
+
+  /** Unique department list for the "Delete by Department" picker */
+  const departmentOptions = useMemo(() => {
+    const m = new Map()
+    for (const r of employeesListData) {
+      const id = r?.departmentId
+      if (id != null && id !== '' && !m.has(String(id))) m.set(String(id), r?.departmentName || '')
+    }
+    return Array.from(m.entries())
+      .map(([id, name]) => ({ value: id, label: name || `Dept ${id}` }))
+      .sort((a, b) => String(a.label).localeCompare(String(b.label)))
+  }, [employeesListData])
+
+  /** Unique store list (Loc Code — Loc Name) for the "Delete by Store" picker */
+  const storeOptions = useMemo(() => {
+    const m = new Map()
+    for (const r of employeesListData) {
+      const code = r?.stCode
+      if (code && !m.has(code)) m.set(code, r?.locationName || '')
+    }
+    return Array.from(m.entries())
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0])))
+      .map(([code, name]) => ({ value: code, label: name ? `${code} — ${name}` : code }))
+  }, [employeesListData])
+
+  /**
+   * Departments present in each store, so the "Delete Store BGT" picker only offers
+   * departments that actually have budget in the chosen store (searchable).
+   * Shape: { [stCode]: [{ value: deptId, label: deptName }] }
+   */
+  const departmentsByStore = useMemo(() => {
+    const byStore = new Map()
+    for (const r of employeesListData) {
+      const code = r?.stCode
+      const id = r?.departmentId
+      if (!code || id == null || id === '') continue
+      if (!byStore.has(code)) byStore.set(code, new Map())
+      const deptMap = byStore.get(code)
+      if (!deptMap.has(String(id))) deptMap.set(String(id), r?.departmentName || '')
+    }
+    const out = {}
+    for (const [code, deptMap] of byStore.entries()) {
+      out[code] = Array.from(deptMap.entries())
+        .map(([id, name]) => ({ value: id, label: name || `Dept ${id}` }))
+        .sort((a, b) => String(a.label).localeCompare(String(b.label)))
+    }
+    return out
+  }, [employeesListData])
 
   /** Bulk delete the selected seat entries */
   const handleBulkDelete = async () => {
@@ -1211,11 +1351,11 @@ const BgtSeatMaster = () => {
     },
     {
       title: 'Report Mngr. Desg.',
-      dataIndex: 'bgtReportingDesig',
-      key: 'bgtReportingDesig',
+      dataIndex: 'actualReportingDesig',
+      key: 'actualReportingDesig',
       width: 180,
       ellipsis: true,
-      ...searchCol('bgtReportingDesig', 'Report Mngr. Desg.'),
+      ...searchCol('actualReportingDesig', 'Report Mngr. Desg.'),
     },
     {
       title: 'Active',
@@ -1345,7 +1485,7 @@ const BgtSeatMaster = () => {
     // ✅ Added HUB/DC export label
     const tabName =
       activeTab === TAB_KEYS.RH
-        ? 'RH01'
+        ? 'HO'
         : activeTab === TAB_KEYS.ACTIVE
           ? 'Active'
           : activeTab === TAB_KEYS.HUBDC
@@ -1421,6 +1561,13 @@ const BgtSeatMaster = () => {
           search={search}
           clearAllFilters={clearAllFilters}
           isMobile={isMobile}
+          storeOptions={storeOptions}
+          handleDeleteByStore={handleDeleteByStore}
+          handleDeleteAll={handleDeleteAll}
+          departmentOptions={departmentOptions}
+          departmentsByStore={departmentsByStore}
+          handlePreviewDeleteByDepartment={handlePreviewDeleteByDepartment}
+          handleDeleteByDepartment={handleDeleteByDepartment}
         />
 
         {/* Tabs for HO / Active / HUBDC / UPC */}
@@ -1521,9 +1668,102 @@ const TableBulkActionIcons = ({
   actionsMap,
   clearAllFilters,
   isMobile,
+  storeOptions = [],
+  handleDeleteByStore,
+  handleDeleteAll,
+  departmentOptions = [],
+  departmentsByStore = {},
+  handlePreviewDeleteByDepartment,
+  handleDeleteByDepartment,
 }) => {
   const { theme } = useSelector((state) => state.ui)
   const [isEmpUploadVisible, setIsEmpUploadVisible] = useState(false)
+  const [deleteAllOpen, setDeleteAllOpen] = useState(false)
+  const [deleteAllText, setDeleteAllText] = useState('')
+
+  // "Delete Store BGT": one store, then optionally specific departments within it.
+  // No departments picked = the store's entire budget. Departments picked = only
+  // those departments in that store.
+  const [deleteStore, setDeleteStore] = useState(undefined)
+  const [deleteStoreDepts, setDeleteStoreDepts] = useState([])
+  const [storePreview, setStorePreview] = useState(null)
+  const [storePreviewLoading, setStorePreviewLoading] = useState(false)
+  const [storeDeleting, setStoreDeleting] = useState(false)
+
+  // Departments that actually have budget in the chosen store (searchable list).
+  const deptOptionsForStore = deleteStore ? departmentsByStore[deleteStore] || [] : []
+
+  const resetStoreDelete = () => {
+    setDeleteStore(undefined)
+    setDeleteStoreDepts([])
+    setStorePreview(null)
+  }
+
+  // Count exactly what will be removed whenever the department selection changes,
+  // so the button always states the real number before anything is deleted.
+  useEffect(() => {
+    if (!deleteStore || deleteStoreDepts.length === 0) {
+      setStorePreview(null)
+      return
+    }
+    let cancelled = false
+    setStorePreviewLoading(true)
+    handlePreviewDeleteByDepartment?.(deleteStoreDepts, [deleteStore])
+      .then((data) => {
+        if (!cancelled) setStorePreview(data)
+      })
+      .catch(() => {
+        if (!cancelled) setStorePreview(null)
+      })
+      .finally(() => {
+        if (!cancelled) setStorePreviewLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [deleteStore, deleteStoreDepts])
+
+  // Pan-India department delete: one or more departments, across EVERY store. This is
+  // the widest delete on the page, so it needs a preview count AND a typed confirmation.
+  const [panDeptOpen, setPanDeptOpen] = useState(false)
+  const [panDeptSelection, setPanDeptSelection] = useState([])
+  const [panDeptPreview, setPanDeptPreview] = useState(null)
+  const [panDeptPreviewLoading, setPanDeptPreviewLoading] = useState(false)
+  const [panDeptConfirmText, setPanDeptConfirmText] = useState('')
+  const [panDeptDeleting, setPanDeptDeleting] = useState(false)
+
+  const panDeptConfirmOk = panDeptConfirmText.trim().toUpperCase() === 'DELETE'
+
+  const resetPanDept = () => {
+    setPanDeptOpen(false)
+    setPanDeptSelection([])
+    setPanDeptPreview(null)
+    setPanDeptConfirmText('')
+  }
+
+  // Recount on every change so the confirm button states exactly what will go.
+  useEffect(() => {
+    if (!panDeptOpen || panDeptSelection.length === 0) {
+      setPanDeptPreview(null)
+      return
+    }
+    let cancelled = false
+    setPanDeptPreviewLoading(true)
+    // empty store list = every store (pan-India)
+    handlePreviewDeleteByDepartment?.(panDeptSelection, [])
+      .then((data) => {
+        if (!cancelled) setPanDeptPreview(data)
+      })
+      .catch(() => {
+        if (!cancelled) setPanDeptPreview(null)
+      })
+      .finally(() => {
+        if (!cancelled) setPanDeptPreviewLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [panDeptOpen, panDeptSelection])
 
   const [statusSummary, setstatusSummary] = useState([
     {
@@ -1581,14 +1821,26 @@ const TableBulkActionIcons = ({
         />
       )}
 
-      <div style={{ padding: 5, display: 'flex', justifyContent: 'end', alignItems: 'center' }}>
+      {/* Toolbar wraps onto more rows rather than overflowing: with the store/department
+          delete pickers added, a single non-wrapping row clipped the left-hand buttons. */}
+      <div
+        style={{
+          padding: 5,
+          display: 'flex',
+          justifyContent: 'flex-end',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+        }}
+      >
         <Space
+          wrap
+          size={[8, 8]}
           style={{
             width: '100%',
             display: 'flex',
-            gap: '0.2rem !important',
             alignItems: 'center',
-            justifyContent: 'end',
+            justifyContent: 'flex-end',
+            rowGap: 8,
           }}
         >
           <Tooltip placement="top" title={'Clear All Filters'}>
@@ -1613,6 +1865,121 @@ const TableBulkActionIcons = ({
             </Tooltip>
           )}
 
+          {/* Delete a single store's budget - whole store, or only chosen departments.
+              Kept as one cluster so the store, its departments and the button wrap
+              together instead of splitting across rows. */}
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              flexWrap: 'nowrap',
+            }}
+          >
+            <Select
+              showSearch
+              allowClear
+              size="middle"
+              placeholder="Select store…"
+              style={{ width: 170 }}
+              value={deleteStore}
+              onChange={(v) => {
+                setDeleteStore(v)
+                setDeleteStoreDepts([])
+                setStorePreview(null)
+              }}
+              options={storeOptions}
+              optionFilterProp="label"
+            />
+            <Select
+              mode="multiple"
+              showSearch
+              allowClear
+              size="middle"
+              maxTagCount="responsive"
+              disabled={!deleteStore}
+              placeholder={deleteStore ? 'Search dept — blank = all' : 'Select a store first'}
+              style={{ width: 210 }}
+              value={deleteStoreDepts}
+              onChange={setDeleteStoreDepts}
+              options={deptOptionsForStore}
+              optionFilterProp="label"
+              notFoundContent={deleteStore ? 'No departments in this store' : null}
+            />
+            <Popconfirm
+            title="Delete this store's budget?"
+            description={
+              !deleteStore
+                ? 'Select a store first.'
+                : deleteStoreDepts.length === 0
+                  ? `The ENTIRE budget for ${deleteStore} will be deleted (a backup is saved first).`
+                  : storePreviewLoading
+                    ? 'Counting seats…'
+                    : `${storePreview?.totalRows ?? 0} seat(s) in ${deleteStoreDepts.length} department(s) of ${deleteStore} will be deleted (a backup is saved first).`
+            }
+            okText="Yes, delete"
+            okButtonProps={{ danger: true, loading: storeDeleting }}
+            cancelText="No"
+            placement="bottomRight"
+            disabled={!deleteStore}
+            onConfirm={async () => {
+              setStoreDeleting(true)
+              try {
+                if (deleteStoreDepts.length === 0) {
+                  // whole store
+                  await handleDeleteByStore?.([deleteStore])
+                } else {
+                  // only the chosen departments, scoped to this one store
+                  await handleDeleteByDepartment?.(deleteStoreDepts, [deleteStore])
+                }
+                resetStoreDelete()
+              } finally {
+                setStoreDeleting(false)
+              }
+            }}
+          >
+              <Button danger disabled={!deleteStore} icon={<DeleteOutlined />}>
+                {deleteStoreDepts.length === 0
+                  ? 'Delete Store BGT'
+                  : `Delete Store BGT (${deleteStoreDepts.length} dept)`}
+              </Button>
+            </Popconfirm>
+          </span>
+
+          {/* Pan-India: delete one or more departments' budget across EVERY store */}
+          <Tooltip
+            placement="top"
+            title={"Delete department budget across ALL stores (pan-India)"}
+          >
+            <Button
+              danger
+              icon={<DeleteOutlined />}
+              onClick={() => {
+                setPanDeptSelection([])
+                setPanDeptPreview(null)
+                setPanDeptConfirmText('')
+                setPanDeptOpen(true)
+              }}
+            >
+              Delete Dept BGT (All India)
+            </Button>
+          </Tooltip>
+
+          {/* Delete EVERYTHING (typed confirmation) */}
+          <Tooltip placement="top" title={'Delete ALL budget seats (every line item)'}>
+            <Button
+              danger
+              type="primary"
+              icon={<DeleteOutlined />}
+              onClick={() => {
+                setDeleteAllText('')
+                setDeleteAllOpen(true)
+              }}
+            >
+              Delete All BGT
+            </Button>
+          </Tooltip>
+
           <Search
             placeholder="Search in table..."
             allowClear
@@ -1622,6 +1989,128 @@ const TableBulkActionIcons = ({
           />
         </Space>
       </div>
+
+      {/* Pan-India department delete. Nothing is removed until the preview count is
+          shown and DELETE is typed. */}
+      <Modal
+        title="Delete department budget across ALL stores (pan-India)"
+        open={panDeptOpen}
+        width={640}
+        okText={
+          panDeptPreview?.totalRows > 0 ? `Delete ${panDeptPreview.totalRows} seat(s)` : 'Delete'
+        }
+        okButtonProps={{
+          danger: true,
+          loading: panDeptDeleting,
+          disabled: !panDeptPreview?.totalRows || !panDeptConfirmOk,
+        }}
+        cancelText="Cancel"
+        onCancel={resetPanDept}
+        onOk={async () => {
+          setPanDeptDeleting(true)
+          // empty store list = every store
+          const ok = await handleDeleteByDepartment?.(panDeptSelection, [])
+          setPanDeptDeleting(false)
+          if (ok) resetPanDept()
+        }}
+      >
+        <div style={{ marginBottom: 12 }}>
+          <div style={{ marginBottom: 4 }}>
+            <b>Department(s)</b> <span style={{ color: '#ff4d4f' }}>*</span>
+          </div>
+          <Select
+            mode="multiple"
+            showSearch
+            allowClear
+            maxTagCount="responsive"
+            placeholder="Search and select one or more departments"
+            style={{ width: '100%' }}
+            value={panDeptSelection}
+            onChange={setPanDeptSelection}
+            options={departmentOptions}
+            optionFilterProp="label"
+          />
+          <div style={{ fontSize: 12, color: '#8c8c8c', marginTop: 4 }}>
+            This deletes the selected department&apos;s budget in <b>every store</b>. To remove a
+            department in just one store, use <b>Delete Store BGT</b> instead.
+          </div>
+        </div>
+
+        {panDeptSelection.length > 0 && (
+          <div
+            style={{
+              border: '1px solid #f0f0f0',
+              borderRadius: 6,
+              padding: 12,
+              marginBottom: 12,
+            }}
+          >
+            {panDeptPreviewLoading ? (
+              <span>Counting…</span>
+            ) : panDeptPreview?.totalRows > 0 ? (
+              <>
+                <div style={{ marginBottom: 8 }}>
+                  <b>{panDeptPreview.totalRows}</b> budget seat(s) will be deleted{' '}
+                  <b>across ALL stores (pan-India)</b>. A backup table is saved first.
+                </div>
+                <Table
+                  size="small"
+                  pagination={false}
+                  rowKey={(r) => r.deptSno}
+                  dataSource={panDeptPreview.lines || []}
+                  columns={[
+                    { title: 'Department', dataIndex: 'departmentName', key: 'departmentName' },
+                    { title: 'Seats', dataIndex: 'rows', key: 'rows', width: 90 },
+                    { title: 'Stores', dataIndex: 'stores', key: 'stores', width: 90 },
+                  ]}
+                />
+              </>
+            ) : (
+              <span>No budget seats match this selection.</span>
+            )}
+          </div>
+        )}
+
+        {panDeptPreview?.totalRows > 0 && (
+          <>
+            <p style={{ marginBottom: 8 }}>
+              This is a pan-India delete. Type <b>DELETE</b> to confirm:
+            </p>
+            <Input
+              value={panDeptConfirmText}
+              onChange={(e) => setPanDeptConfirmText(e.target.value)}
+              placeholder="DELETE"
+            />
+          </>
+        )}
+      </Modal>
+
+      <Modal
+        title="Delete ALL budget seats?"
+        open={deleteAllOpen}
+        okText="Delete everything"
+        okButtonProps={{ danger: true, disabled: deleteAllText.trim().toUpperCase() !== 'DELETE ALL' }}
+        cancelText="Cancel"
+        onCancel={() => setDeleteAllOpen(false)}
+        onOk={async () => {
+          await handleDeleteAll?.()
+          setDeleteAllOpen(false)
+          setDeleteAllText('')
+        }}
+      >
+        <p style={{ marginBottom: 8 }}>
+          This permanently deletes <b>every</b> line item in BGT Seat Master. A full backup table is
+          saved first, but this affects all stores.
+        </p>
+        <p style={{ marginBottom: 8 }}>
+          Type <b>DELETE ALL</b> to confirm:
+        </p>
+        <Input
+          value={deleteAllText}
+          onChange={(e) => setDeleteAllText(e.target.value)}
+          placeholder="DELETE ALL"
+        />
+      </Modal>
     </>
   )
 }

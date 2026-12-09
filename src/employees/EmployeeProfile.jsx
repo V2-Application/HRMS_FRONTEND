@@ -31,6 +31,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useEffect, useState } from 'react'
 import './employee.css'
 import dayjs from 'dayjs'
+import { fmtDate } from '../utils/dateFormat'
 import TextArea from 'antd/es/input/TextArea'
 import AcceptOfferModal from '../components/modals/AcceptOfferModal '
 import { useDispatch, useSelector } from 'react-redux'
@@ -46,9 +47,11 @@ import {
   getMappedDesignations,
   deleteDocument,
   validateMinwage,
+  getActiveRoles,
 } from '../services/Services'
 import { useWatch } from 'antd/es/form/Form'
 import SalarySlips from '../components/payroll/SalarySlips'
+import SalarySlipsV2 from '../components/payroll/SalarySlipsV2'
 import SubDepartmentCascade from '../components/shared/SubDepartmentCascade'
 import MedicalCardAdmin from '../MedicalCard'
 const { Text } = Typography
@@ -75,6 +78,20 @@ const validateMessages = {
   },
 }
 
+// Children are ordinary Family Member rows (tblFamily) with relation Son / Daughter.
+const CHILD_RELATIONS = ['son', 'daughter', 'child']
+const isChildRow = (row) => CHILD_RELATIONS.includes(String(row?.relation || '').trim().toLowerCase())
+// a row added by Number of Children counts as a child before Son / Daughter is picked
+const isChildEntry = (row) => !!row?.isChildEntry || isChildRow(row)
+const MAX_CHILDREN = 6
+// Relation dropdown in Family Member Detail. Wife / Husband kept because existing rows use them.
+// Relation dropdown in Family Member Detail -- one "Spouse" option (no Wife / Husband)
+const RELATION_OPTIONS = ['Father', 'Mother', 'Spouse', 'Son', 'Daughter', 'Brother', 'Sister', 'Other']
+// stored Wife / Husband rows are shown (and saved) as Spouse; hidden when Unmarried or Divorced
+const SPOUSE_RELATIONS = ['spouse', 'wife', 'husband']
+const isSpouseRow = (row) => SPOUSE_RELATIONS.includes(String(row?.relation || '').trim().toLowerCase())
+const BLANK_PLACEHOLDERS = ['NA', 'N/A', 'N.A.', 'NONE', 'NIL', '-', 'NULL']
+
 const EmployeeProfile = () => {
   const deptsForStore = ['ST-FLR-OP', 'ST-SECURITY', 'ST-ADMIN', 'ST-MGMT', 'ST-BILLING']
   const { theme } = useSelector((state) => state.ui)
@@ -85,8 +102,27 @@ const EmployeeProfile = () => {
       .toLowerCase() === 'storehr'
   const { employeeId, isStore, ecode } = useSelector((state) => state?.auth?.data ?? {})
   const { pathname, state = {} } = useLocation()
-const isEmployeeUpdateRoute = pathname.includes('/employee/update')
-const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
+  const isEmployeeUpdateRoute = pathname.includes('/employee/update')
+  // IT Superadmin may edit every field on the employee master edit screen (01-Dec-2026):
+  // Joining Date (any date) and Company are unlocked for this role only.
+  // Emp. Code stays read-only for everyone.
+  const isItSuperAdmin =
+    String(role || '')
+      .replace(/\s+/g, '')
+      .toLowerCase() === 'itsuperadmin'
+  const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
+  // Profile-update screens where Store HR is allowed to change Location:
+  //   /employee/add_new/:id   candidate profile, opened from the Candidate list
+  //                           (CandidateList.handleEditClick)
+  //   /applicant/add_new/:id  applicant profile
+  // The numeric-id test keeps this false for /employee/add_new (blank new record)
+  // and for /employee/add_new/view/:id (read-only view).
+  // Everywhere else Location stays read-only for Store HR -- see the field below.
+  const isProfileUpdateRoute = /\/(?:employee|applicant)\/add_new\/\d+(?:\/|$)/.test(pathname)
+  // Joining date is editable on the candidate / joining screens, restricted to a
+  // +/-3 day window around today. On employee master edit it stays read-only --
+  // back-dated corrections there go through the employee master uploader.
+  const isJoiningDateEditable = !isEmployeeUpdateRoute || isItSuperAdmin
   // const { furtherParts = [] } = state || {}
   const navigate = useNavigate()
   const [imageValue, setImageValue] = useState([])
@@ -129,6 +165,14 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
   const [isCandidate, setIsCandidate] = useState(false)
   const [ocrData, setOcrData] = useState({})
   const [shiftList, setShiftList] = useState([])
+  // ---- Role (optional) -----------------------------------------------------
+  // The HR job-role list from Masters -> Role Master (dbo.tblRoleMaster).
+  // Stored on the employee row (tblEmployee.RoleMasterId) and saved with the
+  // rest of the profile.
+  //
+  // RECORD-ONLY: picking a role here does NOT grant access. The live RBAC
+  // assignment stays with Settings -> Role Assignment.
+  const [roleOptions, setRoleOptions] = useState([])
   const [currentStCode, setCurrentStCode] = useState('')
   const [isMinwageLoading, setIsMinwageLoading] = useState(false)
   const isActive = form.getFieldValue(['user', 'isActive'])
@@ -147,6 +191,54 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
   const watch_UANRegistered = Form.useWatch(['user', 'isUANRegistered'], form)
   const watch_department = Form.useWatch(['user', 'department'], form)
   const watch_location = Form.useWatch(['user', 'location'], form)
+  // Stored values are upper-case ("MARRIED", "DIVORCEE") while the dropdown uses lower-case,
+  // so compare case-insensitively. preserve: Marital Status lives on a tab that may not be mounted.
+  const watch_maritalStatus = Form.useWatch(['user', 'maritalStatus'], { form, preserve: true })
+  const maritalNorm = String(watch_maritalStatus || '').trim().toLowerCase()
+  const isMarried = maritalNorm === 'married'
+  const hasChildrenOption = isMarried || maritalNorm.startsWith('divorc')
+  // stored as UNMARRIED, SINGLE or "UN MARRIED"
+  const isUnmarried = ['unmarried', 'single', 'un married'].includes(maritalNorm)
+  const isDivorced = maritalNorm.startsWith('divorc')
+  // Unmarried / Divorced: spouse rows are hidden from the table (never deleted -- still sent on save)
+  const hideSpouse = isUnmarried || isDivorced
+  const visibleFamilyRows = hideSpouse
+    ? familyMemberdataSource.filter((r) => !isSpouseRow(r))
+    : familyMemberdataSource
+  const hiddenSpouseRows = familyMemberdataSource.length - visibleFamilyRows.length
+
+  // Married: Spouse Name and the spouse row in Family Member Detail are the same person, so
+  // what the user types in Spouse Name is copied into that row (a row is added if there is
+  // none yet). Runs on typing only -- opening a profile never changes family rows.
+  const syncSpouseToFamily = (typed) => {
+    const name = String(typed || '').trim()
+    if (!isMarried || !name) return
+    setFamilyMemberDataSource((prev) => {
+      const idx = prev.findIndex(isSpouseRow)
+      if (idx >= 0) {
+        if (prev[idx].familyMemberName === name) return prev
+        return prev.map((r, i) => (i === idx ? { ...r, familyMemberName: name } : r))
+      }
+      return [...prev, { key: `fam-spouse-${Date.now()}`, familyMemberName: name, relation: 'Spouse', dob: null, isSpouseEntry: true }]
+    })
+  }
+
+  // Marital Status changed by the user. Leaving Married clears Spouse Name (re-selecting Married
+  // starts blank) and removes the child / spouse rows added on screen. Rows already saved in the
+  // database are never removed here -- saved spouse rows are only hidden, saved children stay.
+  const handleMaritalChange = (value) => {
+    if (String(value || '').trim().toLowerCase() === 'married') return
+    form.setFieldsValue({ user: { husbandName: '' } })
+    const isUnsavedAdded = (r) => !(r.id ?? r.Id) && (r.isChildEntry || r.isSpouseEntry)
+    const kept = familyMemberdataSource
+      .filter((r) => !isUnsavedAdded(r))
+      // a saved spouse row renamed via Spouse Name goes back to its name as loaded
+      .map((r) => (r.loadedName !== undefined ? { ...r, familyMemberName: r.loadedName } : r))
+    setFamilyMemberDataSource(kept)
+    const savedKids = kept.filter(isChildRow).length
+    form.setFieldsValue({ user: { hasChildren: savedKids ? 'yes' : undefined, noOfChildren: savedKids || undefined } })
+  }
+  const watch_hasChildren = Form.useWatch(['user', 'hasChildren'], { form, preserve: true })
   const watch_joiningDate = Form.useWatch(['user', 'joiningDate'], form)
   const watch_monthlyGrossCTC = Form.useWatch(['user', 'monthlyGrossCTC'], form)
   const watch_designation = Form.useWatch(['user', 'designation'], form)
@@ -646,12 +738,12 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
     {
       title: 'From',
       dataIndex: ['assignedOnDate', 0],
-      render: (date) => dayjs(date).format('YYYY-MM-DD'),
+      render: (date) => fmtDate(date),
     },
     {
       title: 'To',
       dataIndex: ['releasedOnDate', 1],
-      render: (date) => dayjs(date).format('YYYY-MM-DD'),
+      render: (date) => fmtDate(date),
     },
     {
       title: 'Status',
@@ -828,6 +920,16 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
         //   }
         // }
 
+        // leaving Personal (3): spouse name / children must be complete
+        if (Number(activeTab) <= 3 && Number(newActiveKey) > 3) {
+          const maritalError = getMaritalDetailsError()
+          if (maritalError) {
+            messageApi.error(maritalError)
+            setActiveTab('3')
+            return
+          }
+        }
+
         setActiveTab(newActiveKey)
       } catch (errorInfo) {
         console.error('Validation failed:', errorInfo)
@@ -882,6 +984,15 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
         // }
       }
 
+      // leaving Personal (3): spouse name / children must be complete
+      if (activeTab === '3') {
+        const maritalError = getMaritalDetailsError()
+        if (maritalError) {
+          messageApi.error(maritalError)
+          return
+        }
+      }
+
       setActiveTab((prev) => (Number(prev) < totalTabs ? String(Number(prev) + 1) : prev))
     } catch (errorInfo) {
       messageApi.error(`Please fill all required fields in tab ${activeTab}.`)
@@ -918,6 +1029,20 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
 
   const locat = useLocation()
   const loc = locat.pathname
+
+  // Candidate joining (add_new routes only -- not /employee/update, so editing existing
+  // employees is unchanged) at Head Office RH01 => every attachment is mandatory
+  // except these three.
+  const OPTIONAL_ATTACHMENTS = ['MedicalCard', 'GratuityForm', 'Form2']
+  // preserve: the Location field lives on the General tab, which is not mounted until it is
+  // opened, and a plain useWatch returns undefined for an unmounted field -- so the rule would
+  // be off on the Attachments tab the page opens on.
+  const joiningLocationId = Form.useWatch(['user', 'location'], { form, preserve: true })
+  const isRH01Location =
+    !!joiningLocationId &&
+    (locations.find((l) => l.locationId === joiningLocationId)?.locationName || '').split('-')[0].trim().toUpperCase() ===
+      'RH01'
+  const enforceAllAttachments = loc.includes('/add_new') && isRH01Location
 
   const attachmentLabels = [
     { value: 'Pan', lable: 'PAN Card Attachment', maxCount: 1 },
@@ -1349,9 +1474,9 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
 
       setSelectedEmpCode(apiData?.empCode)
 
-      const educationDatas = response?.data?.data?.qualificationList?.map((item) => ({
+      const educationDatas = response?.data?.data?.qualificationList?.map((item, index) => ({
         ...item,
-        key: new Date(),
+        key: `qual-${item.id ?? item.Id ?? 'new'}-${index}`, // unique per row (see familyDatas)
       }))
 
       const experienceDatas = response?.data?.data?.experienceList?.map((item) => ({
@@ -1359,9 +1484,10 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
         key: Math.random(),
       }))
 
-      const familyDatas = response?.data?.data?.familyMembersList?.map((item) => ({
+      // unique per row: new Date() gave every row the same key, and React then repeated rows on re-render
+      const familyDatas = response?.data?.data?.familyMembersList?.map((item, index) => ({
         ...item,
-        key: new Date(),
+        key: `fam-${item.id ?? item.Id ?? 'new'}-${index}`,
       }))
 
       const assignLocation = response?.data?.data?.assignLocations?.map((item, index) => ({
@@ -1398,7 +1524,10 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
         firstName: apiData?.firstName || '',
         middleName: apiData?.middleName || '',
         lastName: apiData?.lastName || '',
-        husbandName: apiData?.husbandName || '',
+        // placeholder values (NA, N/A, NONE, -) show as blank
+        husbandName: BLANK_PLACEHOLDERS.includes(String(apiData?.husbandName || '').trim().toUpperCase())
+          ? ''
+          : apiData?.husbandName || '',
         fathersName: apiData?.fathersName || '',
         mothersName: apiData?.mothersName || '',
         fullName: apiData?.fullName || '',
@@ -1432,12 +1561,13 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
         beneficiaryAddress: apiData?.beneficiaryAddress || '',
         prevEstNo: apiData?.prevEstNo || '',
         placeOfBirth: apiData?.placeOfBirth || '',
-        PFApplicable: apiData?.pfApplicable || true,
-        ESICApplicable: apiData?.esicApplicable || false,
+        PFApplicable: apiData?.pfApplicable ?? false,
+        ESICApplicable: apiData?.esicApplicable ?? false,
         bonusApplicable:
-          apiData?.bonusApplicable === true || apiData?.bonusApplicable === 'Ctc'
+          apiData?.bonusApplicable === true ||
+          ['ctc', 'yes', 'true', '1'].includes(String(apiData?.bonusApplicable).toLowerCase())
             ? 'Ctc'
-            : apiData?.bonusApplicable === 'Stat'
+            : String(apiData?.bonusApplicable).toLowerCase() === 'stat'
               ? 'Stat'
               : 'No',
         CompanyId: apiData?.companyId || '',
@@ -1450,6 +1580,8 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
         differentlyAbledReason: apiData?.differentlyAbledReason,
         differentlyAbledRemarks: apiData?.differentlyAbledRemarks || '',
         shiftID: apiData?.shiftID || 1,
+        // Optional V2 Parivar role: no fallback, null keeps the dropdown empty.
+        roleMasterId: apiData?.roleMasterId ?? null,
         isUANRegistered: apiData?.isUANRegistered || false,
 
         // NEW: map reference fields into user object too (optional but neat)
@@ -1520,7 +1652,33 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
 
       form.setFieldsValue({ user: formattedDatas })
 
-      setFamilyMemberDataSource(familyDatas)
+      // relations stored in any casing ("FATHER", "wife") are matched to the dropdown's labels;
+      // anything else is left exactly as stored. Children on file pre-answer "Do you have children?"
+      const allFamily = (familyDatas || []).map((r) => {
+        // Wife / Husband -> Spouse; remember the loaded name so leaving Married can undo typing
+        if (isSpouseRow(r)) return { ...r, relation: 'Spouse', loadedName: r.familyMemberName }
+        const match = RELATION_OPTIONS.find((o) => o.toLowerCase() === String(r.relation || '').trim().toLowerCase())
+        return match ? { ...r, relation: match } : r
+      }).map((r) => {
+        // The old form defaulted DOB to "today", so many rows carry a placeholder date. Show it blank
+        // so the user enters the real one (DOB is mandatory): any future date, or -- except for
+        // Son / Daughter, who can really be under a year old -- a date within the last 12 months.
+        if (!r.dob) return r
+        const d = dayjs(r.dob)
+        if (!d.isValid()) return r
+        const placeholder = d.isAfter(dayjs(), 'day') || (!isChildRow(r) && d.isAfter(dayjs().subtract(12, 'month'), 'day'))
+        return placeholder ? { ...r, dob: null, dobCleared: true, loadedDob: r.dob } : r
+      })
+      setFamilyMemberDataSource(allFamily)
+      // Spouse Name blank (or NA) but the family table has the spouse's real name -> use it
+      const spouseRow = allFamily.find(isSpouseRow)
+      const spouseRowName = String(spouseRow?.familyMemberName || '').trim()
+      if (!formattedDatas.husbandName && spouseRowName && !BLANK_PLACEHOLDERS.includes(spouseRowName.toUpperCase()))
+        form.setFieldsValue({ user: { husbandName: spouseRowName } })
+      const kidsOnFile = allFamily.filter(isChildRow).length
+      form.setFieldsValue({
+        user: kidsOnFile ? { hasChildren: 'yes', noOfChildren: kidsOnFile } : { hasChildren: undefined, noOfChildren: undefined },
+      })
       setExperienceData(experienceDatas)
       setQualificationData(educationDatas)
       setAssignments(assignLocation)
@@ -1716,6 +1874,10 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
   }
 
   const handleRemoveAttachment = async (value, file) => {
+    // Never call delete without the document's own id: with only cId the
+    // procedure soft-deletes every document of the candidate.
+    if (!file?.id) return
+
     const requestBody = {
       id: Number(file?.id),
       cId: Number(file?.candidateId),
@@ -1747,11 +1909,10 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
 
     const ef = new FormData()
 
-    const PFApplicablePayload = true
-
-    // ESICApplicable: true if Monthly Gross CTC <= 21000, else false
-    const monthlyGrossForEsic = Number(watch_monthlyGrossCTC ?? values?.user?.monthlyGrossCTC ?? 0)
-    const ESICApplicablePayload = monthlyGrossForEsic <= 21000
+    // PF / ESIC Applicable are now driven by the user's Yes/No selection on the form.
+    // Yes -> true (stored as bit 1), No -> false (stored as bit 0).
+    const PFApplicablePayload = Boolean(values?.user?.PFApplicable)
+    const ESICApplicablePayload = Boolean(values?.user?.ESICApplicable)
 
     for (const category in fileLists) {
       const fileList = fileLists[category]
@@ -1782,7 +1943,12 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
       ef.append('releasedOnDate', releasedOnDate)
     }
 
-    ef.append('FamilyMembersListJson', JSON.stringify(familyMemberdataSource))
+    // hidden rows (spouse when Unmarried / Divorced) can't be edited, so a DOB blanked on load goes
+    // back exactly as stored (the backend needs a DOB; visible rows must be filled by the user)
+    const familyToSend = familyMemberdataSource.map((r) =>
+      !r.dob && r.loadedDob && !visibleFamilyRows.includes(r) ? { ...r, dob: r.loadedDob } : r,
+    )
+    ef.append('FamilyMembersListJson', JSON.stringify(familyToSend))
     ef.append('ExperienceListJson', JSON.stringify(experienceData))
     ef.append('QualificationListJson', JSON.stringify(qualificationData))
 
@@ -1840,9 +2006,13 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
       Object.entries(values.user).forEach(([key, value]) => {
         // We will control PFApplicable & ESICApplicable ourselves below
         if (key === 'PFApplicable' || key === 'ESICApplicable') return
-        // Sub-department ids are appended explicitly below (always, so clearing persists).
+        // Sub-department ids and the V2 Parivar role are appended explicitly
+        // below (always, so clearing persists).
         if (key === 'subDepartmentId1' || key === 'subDepartmentId2' || key === 'subDepartmentId3')
           return
+        if (key === 'roleMasterId') return
+        // UI-only: the count is implied by the child rows sent in FamilyMembersListJson
+        if (key === 'noOfChildren' || key === 'hasChildren') return
 
         if (value !== undefined && value !== null) {
           ef.append(`${key}`, value)
@@ -1854,6 +2024,10 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
     ef.append('subDepartmentId1', values?.user?.subDepartmentId1 ?? '')
     ef.append('subDepartmentId2', values?.user?.subDepartmentId2 ?? '')
     ef.append('subDepartmentId3', values?.user?.subDepartmentId3 ?? '')
+
+    // Role (optional, HR Role Master). Sent even when blank, otherwise clearing
+    // the dropdown would silently leave the old value in place.
+    ef.append('RoleMasterId', values?.user?.roleMasterId ?? '')
 
     // Backend expects PFApplicable & ESICApplicable (camel-case)
     ef.append('PFApplicable', PFApplicablePayload) // always true
@@ -1897,6 +2071,39 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
     }
   }
 
+  // HR Role Master list (dbo.tblRoleMaster) for the optional dropdown.
+  //
+  // The picked value rides along in the normal profile payload as
+  // user.roleMasterId, so it saves with everything else. Loaded for every
+  // role so non-IT-Superadmin users can still SEE the recorded value; the field
+  // itself is disabled for them and the backend ignores any value they send.
+  useEffect(() => {
+    let cancelled = false
+
+    const loadRoles = async () => {
+      try {
+        const res = await getActiveRoles()
+        if (cancelled) return
+
+        const list = Array.isArray(res?.data?.data) ? res.data.data : []
+        setRoleOptions(
+          list
+            .map((r) => ({ value: r?.roleId, label: r?.roleName }))
+            .filter((o) => o.value != null && o.label),
+        )
+      } catch (error) {
+        // The field is optional - an unreachable role API leaves the dropdown
+        // empty rather than blocking the profile.
+        console.error('role dropdown load failed:', error)
+      }
+    }
+
+    loadRoles()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   const runUpdateFunction = async (values) => {
     try {
       const allRequiredFields = []
@@ -1906,6 +2113,26 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
 
       if (allRequiredFields.length > 0) {
         await form.validateFields(allRequiredFields)
+      }
+
+      const maritalError = getMaritalDetailsError()
+      if (maritalError) {
+        messageApi.error(maritalError)
+        setActiveTab('3')
+        return
+      }
+
+      // Head Office (RH01): all attachments are mandatory when a candidate joins there.
+      if (enforceAllAttachments) {
+        const missing = attachmentLabels
+          .filter((a) => !OPTIONAL_ATTACHMENTS.includes(a.value))
+          .filter((a) => (fileLists[a.value] || []).length === 0)
+          .map((a) => a.lable)
+        if (missing.length > 0) {
+          messageApi.error(`All attachments are mandatory for Head Office (RH01). Please upload: ${missing.join(', ')}`)
+          setActiveTab('1')
+          return
+        }
       }
 
       await onFinish(values)
@@ -1939,17 +2166,84 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
     setFamilyMemberDataSource([
       ...familyMemberdataSource,
       {
-        key: new Date(Date.now()).toISOString(),
+        key: `fam-add-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         familyMemberName: '',
         relation: '',
-        dob: new Date(Date.now()).toISOString(),
+        dob: null, // mandatory -- the user picks it (no silent default of today)
       },
     ])
   }
 
+  // Number of Children adds / removes child rows in the Family Member table. Removing drops
+  // unsaved blank child rows first, then the last child rows.
+  const handleNoOfChildrenChange = (count) => {
+    setFamilyMemberDataSource((prev) => {
+      const kids = prev.filter(isChildEntry)
+      if (count > kids.length) {
+        const extra = Array.from({ length: count - kids.length }, (_, i) => ({
+          key: `child-${Date.now()}-${i}`,
+          familyMemberName: '',
+          relation: '',
+          dob: null,
+          isChildEntry: true,
+        }))
+        return [...prev, ...extra]
+      }
+      const blankFirst = [...kids].reverse().sort((a, b) => Number(!!(a.id ?? a.Id)) - Number(!!(b.id ?? b.Id)))
+      const drop = new Set(blankFirst.slice(0, kids.length - count).map((k) => k.key))
+      return prev.filter((r) => !drop.has(r.key))
+    })
+  }
+
+  // Yes -> pick a number (child rows are added then). No -> drop only the unsaved blank child
+  // rows; children already on file are never removed silently (see the check below).
+  const handleHasChildrenChange = (answer) => {
+    if (answer === 'yes') {
+      const kids = familyMemberdataSource.filter(isChildEntry).length
+      form.setFieldsValue({ user: { noOfChildren: kids || undefined } })
+      return
+    }
+    setFamilyMemberDataSource((prev) =>
+      prev.filter((r) => !(r.isChildEntry && !(r.id ?? r.Id) && !String(r.familyMemberName || '').trim())),
+    )
+    form.setFieldsValue({ user: { noOfChildren: undefined } })
+  }
+
+  // '' when the marital-status rules are met, otherwise the message to show.
+  const getMaritalDetailsError = () => {
+    const values = form.getFieldsValue(true)?.user || {}
+    if (isMarried && !String(values.husbandName || '').trim())
+      return 'Spouse name is required when marital status is Married.'
+    if (hasChildrenOption) {
+      const kids = familyMemberdataSource.filter(isChildEntry)
+      if (values.hasChildren !== 'yes' && values.hasChildren !== 'no')
+        return 'Please answer "Do you have children?"'
+      if (values.hasChildren === 'no') {
+        if (kids.length)
+          return `You selected No children, but Family Member Detail has ${kids.length} Son / Daughter row(s). Choose Yes or remove those rows.`
+      } else {
+        const raw = values.noOfChildren
+        if (raw === undefined || raw === null || raw === '') return 'Please select the number of children.'
+        if (kids.length !== Number(raw))
+          return `Number of Children is ${raw} but the Family Member Detail table has ${kids.length} Son / Daughter row(s).`
+        const missingAt = kids.findIndex((c) => !String(c.familyMemberName || '').trim() || !isChildRow(c) || !c.dob)
+        if (missingAt >= 0)
+          return `Please fill name, son / daughter and DOB for child ${missingAt + 1} in Family Member Detail.`
+      }
+    }
+    // every visible Family Member Detail row: name, relation and DOB are mandatory
+    const incomplete = visibleFamilyRows.findIndex(
+      (r) => !String(r.familyMemberName || '').trim() || !String(r.relation || '').trim() || !r.dob,
+    )
+    if (incomplete >= 0)
+      return `Family Member Detail row ${incomplete + 1}: Family Member Name, Relation and DOB are mandatory.`
+    return ''
+  }
+
+  // Deleting a child row does NOT change Number of Children: if the count no longer matches the
+  // Son / Daughter rows, Next / Update stop (getMaritalDetailsError) until the user fixes one of them.
   const deleteFamilyRow = (key) => {
-    const updatedData = familyMemberdataSource.filter((item) => item.key !== key)
-    setFamilyMemberDataSource(updatedData)
+    setFamilyMemberDataSource(familyMemberdataSource.filter((item) => item.key !== key))
   }
 
   const addRowQualificationData = () => {
@@ -1982,6 +2276,10 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
       return item
     })
     setFamilyMemberDataSource(newData)
+    // editing the spouse row's name (Married) updates Spouse Name too
+    const row = newData.find((item) => item.key === id)
+    if (isMarried && field === 'familyMemberName' && row && isSpouseRow(row) && newData.find(isSpouseRow) === row)
+      form.setFieldsValue({ user: { husbandName: value } })
   }
 
   const handleChange = (field, value, record) => {
@@ -2134,7 +2432,12 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
                           gap={8}
                           wrap
                         >
-                          <h6>{attachment.lable}</h6>
+                          <h6>
+                            {attachment.lable}
+                            {enforceAllAttachments && !OPTIONAL_ATTACHMENTS.includes(attachment.value) && (
+                              <span style={{ color: 'red' }}> *</span>
+                            )}
+                          </h6>
                           {attachment?.hasSample && (
                             <Link target="_blank" to={`/${attachment.sampleFile}`}>
                               Sample
@@ -2160,10 +2463,13 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
                                 cancelText: 'Cancel',
                                 okButtonProps: { danger: true },
                                 onOk: () => {
-                                  // EITHER let Upload remove:
-                                  // resolve(true)
-
-                                  // OR do it yourself and prevent Upload from removing:
+                                  // A file picked but not submitted yet has no document id:
+                                  // just drop it from the list. Saved files are deleted on the
+                                  // server and the list is re-fetched.
+                                  if (!file?.id) {
+                                    resolve(true)
+                                    return
+                                  }
                                   handleRemoveAttachment(attachment.value, file)
                                   resolve(false)
                                 },
@@ -2325,13 +2631,7 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
                     </Select>
                   </Form.Item>
 
-                  <Form.Item
-                    labelCol={{ span: 24 }}
-                    name={['user', 'husbandName']}
-                    label="Spouse Name"
-                  >
-                    <Input tabIndex={10} onBlur={handleTrimOnBlur(form, ['user', 'husbandName'])} />
-                  </Form.Item>
+                  {/* Spouse Name moved to the Personal tab, next to Marital Status */}
 
                   <Form.Item
                     labelCol={{ span: 24 }}
@@ -2639,7 +2939,16 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
                       labelCol={{ span: 24 }}
                       name={['user', 'joiningDate']}
                       label="Joining Date"
-                      rules={[{ required: true, message: 'Joining date is required' }]}
+                      rules={[
+                        {
+                          required: true,
+                          message: isJoiningDateEditable
+                            ? 'Joining date is required'
+                            : // Read-only on employee master edit, so it cannot be corrected
+                              // here - point the user at the form that owns the value.
+                              'Joining date is missing - set it on the candidate form',
+                        },
+                      ]}
                       getValueProps={(value) => ({
                         value: value ? dayjs(value) : null,
                       })}
@@ -2649,15 +2958,15 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
                         style={{ width: '100%' }}
                         format="DD-MM-YYYY"
                         tabIndex={16}
-                        disabled={actionMap?.CanChangeJoiningDate === false}
+                        // Editable on the candidate / joining screens only (see
+                        // isJoiningDateEditable); read-only on employee master edit.
+                        disabled={!isJoiningDateEditable}
+                        // Only 3 days back and 3 days ahead of today may be picked
+                        // (IT Superadmin: any date).
                         disabledDate={(current) => {
-                          // if (!actionMap?.CanChangeJoiningDate) return true
-                          if (actionMap?.JoiningDateUpdate) return false
-
+                          if (isItSuperAdmin) return false
                           const today = dayjs().startOf('day')
-                          const minDate = today.subtract(3, 'day')
-                          const maxDate = today.add(3, 'day')
-                          return current < minDate || current > maxDate
+                          return current < today.subtract(3, 'day') || current > today.add(3, 'day')
                         }}
                       />
                     </Form.Item>
@@ -2692,35 +3001,35 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
                     //   </Select>
                     // </Form.Item>
                     <Form.Item
-  labelCol={{ span: 24 }}
-  name={['user', 'department']}
-  label="Department"
-  rules={[
-    { required: true, message: 'Department is required' },
-    {
-      validator: (_, value) =>
-        value === 'none'
-          ? Promise.reject(new Error('Please select a valid designation'))
-          : Promise.resolve(),
-    },
-  ]}
->
-  <Select
-    showSearch
-    optionFilterProp="children"
-    tabIndex={26}
-    disabled={disableDeptDesgUanForStoreHrOnUpdate}
-  >
-    <Select.Option value="none" data-id={null} key={Date.now()}>
-      Select department
-    </Select.Option>
-    {departments.map((comp) => (
-      <Select.Option value={comp.departmentId} key={comp.departmentId}>
-        {comp.departmentName}
-      </Select.Option>
-    ))}
-  </Select>
-</Form.Item>
+                      labelCol={{ span: 24 }}
+                      name={['user', 'department']}
+                      label="Department"
+                      rules={[
+                        { required: true, message: 'Department is required' },
+                        {
+                          validator: (_, value) =>
+                            value === 'none'
+                              ? Promise.reject(new Error('Please select a valid designation'))
+                              : Promise.resolve(),
+                        },
+                      ]}
+                    >
+                      <Select
+                        showSearch
+                        optionFilterProp="children"
+                        tabIndex={26}
+                        disabled={disableDeptDesgUanForStoreHrOnUpdate}
+                      >
+                        <Select.Option value="none" data-id={null} key={Date.now()}>
+                          Select department
+                        </Select.Option>
+                        {departments.map((comp) => (
+                          <Select.Option value={comp.departmentId} key={comp.departmentId}>
+                            {comp.departmentName}
+                          </Select.Option>
+                        ))}
+                      </Select>
+                    </Form.Item>
                   )}
                 </Col>
 
@@ -2761,33 +3070,33 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
                     //   </Select>
                     // </Form.Item>
                     <Form.Item
-  labelCol={{ span: 24 }}
-  name={['user', 'designation']}
-  label="Designation"
-  rules={[
-    { required: true, message: 'Designation is required' },
-    {
-      validator: (_, value) =>
-        value === 'none'
-          ? Promise.reject(new Error('Please select a valid designation'))
-          : Promise.resolve(),
-    },
-  ]}
->
-  <Select
-    showSearch
-    optionFilterProp="children"
-    tabIndex={24}
-    disabled={disableDeptDesgUanForStoreHrOnUpdate}
-  >
-    <Select.Option value="none">Select designation</Select.Option>
-    {designations.map((desg) => (
-      <Select.Option value={desg.designationId} key={desg.designationId}>
-        {desg.designationName}
-      </Select.Option>
-    ))}
-  </Select>
-</Form.Item>
+                      labelCol={{ span: 24 }}
+                      name={['user', 'designation']}
+                      label="Designation"
+                      rules={[
+                        { required: true, message: 'Designation is required' },
+                        {
+                          validator: (_, value) =>
+                            value === 'none'
+                              ? Promise.reject(new Error('Please select a valid designation'))
+                              : Promise.resolve(),
+                        },
+                      ]}
+                    >
+                      <Select
+                        showSearch
+                        optionFilterProp="children"
+                        tabIndex={24}
+                        disabled={disableDeptDesgUanForStoreHrOnUpdate}
+                      >
+                        <Select.Option value="none">Select designation</Select.Option>
+                        {designations.map((desg) => (
+                          <Select.Option value={desg.designationId} key={desg.designationId}>
+                            {desg.designationName}
+                          </Select.Option>
+                        ))}
+                      </Select>
+                    </Form.Item>
                   )}
                 </Col>
               </Row>
@@ -2813,7 +3122,15 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
                         showSearch
                         optionFilterProp="children"
                         tabIndex={25}
-                        disabled={isStoreHR && !actionMap?.CanStoreHrEditLocation}
+                        // Store HR can change Location ONLY while updating a candidate
+                        // profile (/employee/add_new/:id, from the Candidate list) or an
+                        // applicant profile (/applicant/add_new/:id). On every other
+                        // screen it stays read-only for them, unless the
+                        // CanStoreHrEditLocation permission is granted to the role.
+                        // Other roles are unaffected.
+                        disabled={
+                          isStoreHR && !isProfileUpdateRoute && !actionMap?.CanStoreHrEditLocation
+                        }
                       >
                         <Select.Option value="none">Select Location</Select.Option>
                         {locations.map((loc) => (
@@ -2824,6 +3141,33 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
                       </Select>
                     </Form.Item>
                   )}
+                </Col>
+
+                {/* Role - OPTIONAL, deliberately no `required` rule.
+                    Picks from the HR Role Master list (dbo.tblRoleMaster) and saves
+                    as part of the profile (tblEmployee.RoleMasterId).
+
+                    Record-only: it does NOT grant access - the live RBAC assignment
+                    stays with Settings -> Role Assignment. */}
+                <Col xs={24} sm={12} md={6}>
+                  <Form.Item
+                    labelCol={{ span: 24 }}
+                    name={['user', 'roleMasterId']}
+                    label="Role"
+                    tooltip="The HR job role, maintained on Masters → Role Master. Recorded for reporting; it does not change access."
+                  >
+                    <Select
+                      showSearch
+                      allowClear
+                      
+                      optionFilterProp="label"
+                      placeholder={
+                        'Select role (optional)'
+                      }
+                      options={roleOptions}
+                      notFoundContent={roleOptions.length ? 'No match' : 'No roles yet (Masters -> Role Master)'}
+                    />
+                  </Form.Item>
                 </Col>
 
                 <Col xs={24} sm={12} md={6}>
@@ -2875,7 +3219,7 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
                         showSearch
                         optionFilterProp="children"
                         tabIndex={26}
-                        disabled={pathname.includes('/employee/update')}
+                        disabled={pathname.includes('/employee/update') && !isItSuperAdmin}
                       >
                         <Select.Option value="none" data-id={null}>
                           Select Company
@@ -2901,6 +3245,34 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
                         <Select.Option value="Stat">Stat</Select.Option>
                         <Select.Option value="Ctc">Ctc</Select.Option>
                         <Select.Option value="No">No</Select.Option>
+                      </Select>
+                    </Form.Item>
+                  )}
+                </Col>
+                <Col xs={24} sm={12} md={6}>
+                  {!pathname.includes('/candidate-form') && (
+                    <Form.Item
+                      labelCol={{ span: 24 }}
+                      name={['user', 'PFApplicable']}
+                      label="PF Applicable"
+                    >
+                      <Select placeholder="Select">
+                        <Select.Option value={true}>Yes</Select.Option>
+                        <Select.Option value={false}>No</Select.Option>
+                      </Select>
+                    </Form.Item>
+                  )}
+                </Col>
+                <Col xs={24} sm={12} md={6}>
+                  {!pathname.includes('/candidate-form') && (
+                    <Form.Item
+                      labelCol={{ span: 24 }}
+                      name={['user', 'ESICApplicable']}
+                      label="ESIC Applicable"
+                    >
+                      <Select placeholder="Select">
+                        <Select.Option value={true}>Yes</Select.Option>
+                        <Select.Option value={false}>No</Select.Option>
                       </Select>
                     </Form.Item>
                   )}
@@ -3136,46 +3508,48 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
                 {/* </Col> */}
 
                 {/* Show UAN No. when designation is NOT Apprentice */}
-             {!isNapsDepartment && !isNapsDesignation && (
-  <Col xs={24} sm={12} md={8}>
-    <Form.Item
-      labelCol={{ span: 24 }}
-      name={['user', 'uanNo']}
-      label="UAN No."
-      rules={[
-        ({ getFieldValue }) => ({
-          validator(_, value) {
-            const isUANRegistered = getFieldValue(['user', 'isUANRegistered'])
-            const v = (value ?? '').toString().trim()
+                {!isNapsDepartment && !isNapsDesignation && (
+                  <Col xs={24} sm={12} md={8}>
+                    <Form.Item
+                      labelCol={{ span: 24 }}
+                      name={['user', 'uanNo']}
+                      label="UAN No."
+                      rules={[
+                        ({ getFieldValue }) => ({
+                          validator(_, value) {
+                            const isUANRegistered = getFieldValue(['user', 'isUANRegistered'])
+                            const v = (value ?? '').toString().trim()
 
-            if (isUANRegistered) {
-              if (!v) return Promise.reject(new Error('UAN No. is required'))
-              if (!/^\d{12}$/.test(v)) {
-                return Promise.reject(new Error('UAN No. must be exactly 12 digits'))
-              }
-              return Promise.resolve()
-            }
+                            if (isUANRegistered) {
+                              if (!v) return Promise.reject(new Error('UAN No. is required'))
+                              if (!/^\d{12}$/.test(v)) {
+                                return Promise.reject(
+                                  new Error('UAN No. must be exactly 12 digits'),
+                                )
+                              }
+                              return Promise.resolve()
+                            }
 
-            if (!v) return Promise.resolve()
-            return /^\d{12}$/.test(v)
-              ? Promise.resolve()
-              : Promise.reject(new Error('UAN No. must be exactly 12 digits'))
-          },
-        }),
-      ]}
-    >
-      <Input
-        maxLength={12}
-        inputMode="numeric"
-        onKeyPress={(e) => {
-          if (!/[0-9]/.test(e.key)) e.preventDefault()
-        }}
-        placeholder="Enter UAN No."
-        disabled={disableDeptDesgUanForStoreHrOnUpdate}
-      />
-    </Form.Item>
-  </Col>
-)}
+                            if (!v) return Promise.resolve()
+                            return /^\d{12}$/.test(v)
+                              ? Promise.resolve()
+                              : Promise.reject(new Error('UAN No. must be exactly 12 digits'))
+                          },
+                        }),
+                      ]}
+                    >
+                      <Input
+                        maxLength={12}
+                        inputMode="numeric"
+                        onKeyPress={(e) => {
+                          if (!/[0-9]/.test(e.key)) e.preventDefault()
+                        }}
+                        placeholder="Enter UAN No."
+                        disabled={disableDeptDesgUanForStoreHrOnUpdate}
+                      />
+                    </Form.Item>
+                  </Col>
+                )}
 
                 {/* Show AO Code when designation IS Apprentice */}
                 {(isNapsDepartment || isNapsDesignation) && (
@@ -3368,6 +3742,7 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
                       labelCol={{ span: 24 }}
                       name={['user', 'lastWorkingDay']}
                       label="Last Working Day"
+                      getValueProps={(value) => ({ value: fmtDate(value) })}
                     >
                       <Input disabled />
                     </Form.Item>
@@ -3460,7 +3835,7 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
                     label="Marital Status"
                     rules={[{ required: true, message: 'Marital status is required' }]}
                   >
-                    <Select>
+                    <Select onChange={handleMaritalChange}>
                       <Select.Option value="none">Select</Select.Option>
                       <Select.Option value="married">Married</Select.Option>
                       <Select.Option value="unmarried">Unmarried</Select.Option>
@@ -3468,6 +3843,58 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
                     </Select>
                   </Form.Item>
                 </Col>
+
+                {/* Only shown when Married. Hidden (not removed) otherwise, so a spouse name
+                    already on file is still sent back unchanged on save. */}
+                <Col xs={24} sm={12} md={8} style={isMarried ? undefined : { display: 'none' }}>
+                  <Form.Item
+                    labelCol={{ span: 24 }}
+                    name={['user', 'husbandName']}
+                    label="Spouse Name"
+                    rules={[{ required: isMarried, whitespace: true, message: 'Spouse name is required when Married' }]}
+                  >
+                    <Input
+                      tabIndex={10}
+                      onChange={(e) => syncSpouseToFamily(e.target.value)}
+                      onBlur={handleTrimOnBlur(form, ['user', 'husbandName'])}
+                    />
+                  </Form.Item>
+                </Col>
+
+                {hasChildrenOption && (
+                  <Col xs={24} sm={12} md={8}>
+                    <Form.Item
+                      labelCol={{ span: 24 }}
+                      name={['user', 'hasChildren']}
+                      label="Do you have children?"
+                      rules={[{ required: true, message: 'Please select Yes or No' }]}
+                    >
+                      <Select placeholder="Select" onChange={handleHasChildrenChange}>
+                        <Select.Option value="yes">Yes</Select.Option>
+                        <Select.Option value="no">No</Select.Option>
+                      </Select>
+                    </Form.Item>
+                  </Col>
+                )}
+
+                {hasChildrenOption && watch_hasChildren === 'yes' && (
+                  <Col xs={24} sm={12} md={8}>
+                    <Form.Item
+                      labelCol={{ span: 24 }}
+                      name={['user', 'noOfChildren']}
+                      label="Number of Children"
+                      rules={[{ required: true, message: 'Please select the number of children' }]}
+                    >
+                      <Select placeholder="Select" onChange={handleNoOfChildrenChange}>
+                        {Array.from({ length: MAX_CHILDREN }, (_, i) => (
+                          <Select.Option key={i + 1} value={i + 1}>
+                            {i + 1}
+                          </Select.Option>
+                        ))}
+                      </Select>
+                    </Form.Item>
+                  </Col>
+                )}
 
                 <Col xs={24} sm={12} md={8}>
                   <Form.Item
@@ -3640,13 +4067,13 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
 
               <Form.Item labelCol={{ span: 24 }} label="Family Member Detail">
                 <Table
-                  dataSource={familyMemberdataSource}
+                  dataSource={visibleFamilyRows}
                   className="custom-table"
                   columns={[
                     {
                       title: (
                         <p>
-                          Family Member Name <span style={{ color: 'red' }}></span>
+                          Family Member Name <span style={{ color: 'red' }}>*</span>
                         </p>
                       ),
                       dataIndex: 'familyMemberName',
@@ -3666,24 +4093,38 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
                     {
                       title: (
                         <p>
-                          Relation <span style={{ color: 'red' }}></span>
+                          Relation <span style={{ color: 'red' }}>*</span>
                         </p>
                       ),
                       dataIndex: 'relation',
                       key: 'relation',
                       onCell: () => ({ 'data-label': 'Action' }),
+                      // dropdown for every row; rows added by Number of Children offer Son / Daughter
+                      // only. A stored value outside the list (e.g. "NONE") still shows as stored.
                       render: (text, record) => (
-                        <Input
-                          value={text}
-                          onChange={(e) =>
-                            handleFamilyInputChange(record.key, 'relation', e.target.value)
-                          }
-                          onBlur={handleTrimOnBlur(form, ['user', 'relation'])}
-                        />
+                        <Select
+                          placeholder="Select relation"
+                          style={{ width: '100%', minWidth: 140 }}
+                          value={text || undefined}
+                          onChange={(v) => handleFamilyInputChange(record.key, 'relation', v)}
+                        >
+                          {(record.isChildEntry
+                            ? ['Son', 'Daughter']
+                            : RELATION_OPTIONS.filter((o) => !hideSpouse || !SPOUSE_RELATIONS.includes(o.toLowerCase()))
+                          ).map((o) => (
+                            <Select.Option key={o} value={o}>
+                              {o}
+                            </Select.Option>
+                          ))}
+                        </Select>
                       ),
                     },
                     {
-                      title: 'DOB',
+                      title: (
+                        <p>
+                          DOB <span style={{ color: 'red' }}>*</span>
+                        </p>
+                      ),
                       dataIndex: 'dob',
                       key: 'dob',
                       onCell: () => ({ 'data-label': 'DOB' }),
@@ -3716,6 +4157,18 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
                   pagination={false}
                   bordered
                 />
+                {visibleFamilyRows.some((r) => r.dobCleared && !r.dob) && (
+                  <p style={{ color: '#d46b08', margin: '6px 0 0' }}>
+                    {visibleFamilyRows.filter((r) => r.dobCleared && !r.dob).length} DOB(s) on file looked like a
+                    placeholder date and were left blank. Please enter the correct DOB.
+                  </p>
+                )}
+                {hiddenSpouseRows > 0 && (
+                  <p style={{ color: '#888', margin: '6px 0 0' }}>
+                    {hiddenSpouseRows} spouse record(s) on file are hidden because Marital Status is{' '}
+                    {isDivorced ? 'Divorced' : 'Unmarried'}. They are kept unchanged.
+                  </p>
+                )}
                 <Button type="dashed" onClick={addRowFamilyData} style={{ marginTop: 10 }}>
                   + Add More
                 </Button>
@@ -4403,8 +4856,9 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
                 key="7"
                 className={theme === 'dark' ? 'dark-theme' : ''}
               >
-                {/* Force SalarySlips to use the passed emp code, not logged-in user */}
-                <SalarySlips
+                {/* Salary Slip tab now uses Salary Slips V2 (api/SalarySlipV2, uploaded data).
+                    Force it to use the passed emp code, not logged-in user */}
+                <SalarySlipsV2
                   emp_pro={false} // 🔴 changed from true → false
                   ecodes={selectedEmpCode}
                   empCodeReadOnly={true}
@@ -4419,10 +4873,7 @@ const disableDeptDesgUanForStoreHrOnUpdate = isStoreHR && isEmployeeUpdateRoute
               key="8"
               className={theme === 'dark' ? 'dark-theme' : ''}
             >
-              <MedicalCardAdmin
-                ecodeProp={selectedEmpCode}
-                key={selectedEmpCode || 'no-ecode'}
-              />
+              <MedicalCardAdmin ecodeProp={selectedEmpCode} key={selectedEmpCode || 'no-ecode'} />
             </Tabs.TabPane>
           </Tabs>
           <Row justify="end" style={{ marginTop: 20, gap: '0.6rem' }}>

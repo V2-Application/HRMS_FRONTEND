@@ -2635,8 +2635,6 @@
 
 // export default EmployeesList
 
-
-
 import { useEffect, useState, useRef, useMemo, useCallback } from 'react'
 import useMediaQuery from '../hooks/useMediaQuery'
 import EmployeesUploadModal from './EmployeesUploadModal'
@@ -2696,13 +2694,31 @@ import Pageheading from '../components/shared/Pageheading'
 import { IoIosRefresh } from 'react-icons/io'
 import axiosInstance from '../services/axiosInstance'
 import EmployeeInactiveModal from '../components/modals/EmployeeInactiveModal'
+import NocUploadModal from '../components/modals/NocUploadModal'
 import BulkInactivateModal from '../components/modals/BulkInactivateModal'
 import CardInRow from '../components/shared/CardInRow/CardInRow'
 import useColumnSearch from '../components/shared/columnSearch'
 import styles from './EmployeesList.module.css'
+import { fmtDate, fmtDateTime } from '../utils/dateFormat'
 
 const { Search } = Input
 const { RangePicker } = DatePicker
+
+// Store/field-scoped roles: when such a user has NO store-visibility mapping AND no
+// locationList, they must see NO employees (never the whole company). Company-wide
+// roles (Admin/HR/SuperAdmin/Finance/etc.) are intentionally NOT listed here, so they
+// keep seeing all employees when they have no explicit mapping. Add a role here to
+// restrict it. Matching is space-insensitive + case-insensitive.
+const STORE_SCOPED_ROLES = new Set([
+  'clustermanager',
+  'regionalmanager',
+  'zone',
+  'retailhead',
+  'retailcm/rm',
+  'retailzm',
+  'retailhierarchy',
+])
+const isStoreScopedRole = (r) => STORE_SCOPED_ROLES.has((r || '').replace(/\s+/g, '').toLowerCase())
 
 const FilterDropdown = ({ dataIndex, dataList, filterValues, setFilterValues, confirm, title }) => {
   const [searchText, setSearchText] = useState('')
@@ -2788,10 +2804,7 @@ const InactiveChecklistModal = ({ open, onClose, onSubmit, loading, ecode, emplo
       const disabled = x?.isDisabled ?? false
 
       const isAttachmentRequired =
-        x?.isAttachmentRequired ??
-        x?.attachmentRequired ??
-        x?.isAttachementRequired ??
-        false
+        x?.isAttachmentRequired ?? x?.attachmentRequired ?? x?.isAttachementRequired ?? false
 
       const attachment =
         x?.attachment ?? x?.attachmentName ?? x?.attachmentPath ?? x?.fileName ?? x?.file ?? ''
@@ -3123,6 +3136,9 @@ const EmployeesList = () => {
   const displayedDatasetRef = useRef(null)
   const inactiveLoadedKeyRef = useRef(null)
   const [importExelModal, setimportExelModal] = useState(false)
+  // NOC attachment modal (Inactive / Abscond tabs)
+  const [nocModalVisible, setNocModalVisible] = useState(false)
+  const [nocEmployee, setNocEmployee] = useState(null)
   const [selectedRowKeys, setSelectedRowKeys] = useState([])
   const [search, setSearch] = useState(() => {
     try {
@@ -3543,7 +3559,9 @@ const EmployeesList = () => {
         allowedList.length === 0 && deptExceptions.length === 0 && desigExceptions.length === 0
       if (!isEmpty) {
         const allowedCodes = new Set(allowedList.map((a) => norm(a.stCode)))
-        const blockedDeptSet = new Set(deptExceptions.map((b) => `${norm(b.stCode)}-${norm(b.deptId)}`))
+        const blockedDeptSet = new Set(
+          deptExceptions.map((b) => `${norm(b.stCode)}-${norm(b.deptId)}`),
+        )
         const blockedDesigSet = new Set(
           desigExceptions.map((b) => `${norm(b.stCode)}-${norm(b.deptId)}-${norm(b.desigId)}`),
         )
@@ -3568,6 +3586,9 @@ const EmployeesList = () => {
         const storeCodeNorm = (storeCode ?? '').trim().toLowerCase()
         return (records || []).filter((item) => getCode(item) === storeCodeNorm)
       }
+      // Store/field-scoped role with no mapping AND no locationList → see NOTHING
+      // (never fall through to the whole company). Company-wide/admin roles skip this.
+      if (isStoreScopedRole(role)) return []
       return records || []
     },
     [locationList, role, storeCode],
@@ -3641,18 +3662,20 @@ const EmployeesList = () => {
             const filteredEmployees = records.filter((item) => allowedLocCodes.has(getCode(item)))
             setEmployeesListData(filteredEmployees)
             setTotalCount(filteredEmployees?.length || 0)
+          } else if (role === 'StoreHR') {
+            setEmployeesListData(storeFilterData)
+            setTotalCount(storeFilterData?.length || 0)
+          } else if (isStoreScopedRole(role)) {
+            // Store/field-scoped role with no mapping AND no locationList → see NOTHING
+            // (never fall through to the whole company).
+            setEmployeesListData([])
+            setTotalCount(0)
           } else {
-            if (role === 'StoreHR') {
-              setEmployeesListData(storeFilterData)
-              setTotalCount(storeFilterData?.length || 0)
-            } else {
-              setEmployeesListData(records)
-              setTotalCount(response?.totalCount ?? records?.length ?? 0)
-            }
+            setEmployeesListData(records)
+            setTotalCount(response?.totalCount ?? records?.length ?? 0)
           }
         }
       }
-
     } catch (error) {
       console.error('Error fetching data:', error.response?.data || error.message)
       if (!silent) message.error(error?.response?.data?.message || 'Error fetching data')
@@ -3671,7 +3694,12 @@ const EmployeesList = () => {
     setLoadingMore(true)
     const nextPage = serverPageRef.current + 1
     try {
-      const response = await getEmployeeList({ currentPage: nextPage, pageSize, search, mode: 'mainview' })
+      const response = await getEmployeeList({
+        currentPage: nextPage,
+        pageSize,
+        search,
+        mode: 'mainview',
+      })
       const records = response?.employees ?? []
       const filtered = applyVisibility(records, visibilityRef.current)
       serverPageRef.current = nextPage
@@ -3750,7 +3778,10 @@ const EmployeesList = () => {
     if (activeTab === 'inactive') {
       const inactiveKey = `${ecode}|${search}|${currentPage}|${pageSize}`
       // Already showing this exact inactive page -> nothing to do.
-      if (displayedDatasetRef.current === 'inactive' && inactiveLoadedKeyRef.current === inactiveKey)
+      if (
+        displayedDatasetRef.current === 'inactive' &&
+        inactiveLoadedKeyRef.current === inactiveKey
+      )
         return
       // Cached inactive page -> restore instantly, no spinner, no refetch.
       if (inactiveListCache.key === inactiveKey && Array.isArray(inactiveListCache.rows)) {
@@ -3935,6 +3966,8 @@ const EmployeesList = () => {
     reasonid,
     abscondingReasonId,
     blackListReasonId,
+    dateOfLeaving,
+    terminationTypeId,
   ) => {
     const newFormData = new FormData()
     newFormData.append('id', id)
@@ -3948,6 +3981,8 @@ const EmployeesList = () => {
     if (!isActivatingInAbscond) {
       if (status !== 'true') {
         if (leavingDate) newFormData.append('leavingDate', leavingDate)
+        // optional Date of Leaving from the popup -> employee master DOL (blank = existing process)
+        if (dateOfLeaving) newFormData.append('dateOfLeaving', dateOfLeaving)
         if (reasonid) newFormData.append('reasonid', reasonid)
 
         if (abscondingReasonId) {
@@ -3958,6 +3993,11 @@ const EmployeesList = () => {
         if (blackListReasonId) {
           newFormData.append('blackListReasonId', blackListReasonId)
           newFormData.append('resignationTypeId', 10)
+        }
+
+        // Termination option in the popup -> tblResignationType 3 (Termination)
+        if (terminationTypeId && !abscondingReasonId && !blackListReasonId) {
+          newFormData.append('resignationTypeId', terminationTypeId)
         }
       }
     }
@@ -4139,7 +4179,7 @@ const EmployeesList = () => {
         key: 'dob',
         width: 110,
         ellipsis: true,
-        render: (date) => (date === null ? null : String(date).trim().split('T')[0]),
+        render: (date) => (date === null ? null : fmtDate(date)),
       },
       {
         title: 'Age',
@@ -4214,7 +4254,7 @@ const EmployeesList = () => {
         key: 'dateOfJoining',
         width: 110,
         ellipsis: true,
-        render: (date) => (date === null ? null : String(date).trim().split('T')[0]),
+        render: (date) => (date === null ? null : fmtDate(date)),
         ...getColumnSearchProps('dateOfJoining', 'D.O.J.'),
       },
       {
@@ -4224,8 +4264,8 @@ const EmployeesList = () => {
         width: 100,
         ellipsis: true,
         render: (value, record) =>
-          String(record?.resignationTypeName).trim() !== ''
-            ? record?.resignationTypeName
+          record?.resignationTypeName && String(record.resignationTypeName).trim() !== ''
+            ? record.resignationTypeName
             : record?.isActive
               ? 'Active'
               : 'Left',
@@ -4236,7 +4276,7 @@ const EmployeesList = () => {
         key: 'dateOfLeft',
         width: 110,
         ellipsis: true,
-        render: (date) => (date === null ? null : String(date).trim().split('T')[0]),
+        render: (date) => (date === null ? null : fmtDate(date)),
         ...getColumnSearchProps('dateOfLeft', 'D.O.L.'),
       },
       {
@@ -4262,11 +4302,7 @@ const EmployeesList = () => {
         dataIndex: 'createdOn',
         width: 150,
         ellipsis: true,
-        render: (datetime) => {
-          const date = String(datetime).split('T')[0]
-          const time = String(datetime).split('T')[1]
-          return `${date} - ${time}`
-        },
+        render: (datetime) => fmtDateTime(datetime),
       },
       {
         title: 'Updated By',
@@ -4281,11 +4317,7 @@ const EmployeesList = () => {
         dataIndex: 'updatedOn',
         width: 150,
         ellipsis: true,
-        render: (datetime) => {
-          const date = String(datetime).split('T')[0]
-          const time = String(datetime).split('T')[1]
-          return `${date} - ${time}`
-        },
+        render: (datetime) => fmtDateTime(datetime),
       },
       {
         title: 'Action',
@@ -4323,6 +4355,21 @@ const EmployeesList = () => {
                 <EyeOutlined
                   style={{ fontSize: 18 }}
                   onClick={() => handleViewClick(record?.employeeId)}
+                />
+              </Tooltip>
+            )}
+
+            {/* NOC — only meaningful once the employee has actually left, so it
+                shows on the Inactive and Abscond tabs only. The API rejects an
+                NOC for an active employee regardless. */}
+            {(activeTab === 'inactive' || activeTab === 'abscond') && (
+              <Tooltip placement="top" title={'NOC attachment'}>
+                <PaperClipOutlined
+                  style={{ fontSize: 18 }}
+                  onClick={() => {
+                    setNocEmployee(record)
+                    setNocModalVisible(true)
+                  }}
                 />
               </Tooltip>
             )}
@@ -4485,14 +4532,11 @@ const EmployeesList = () => {
   const getCellValue = (row, colKey) => {
     const v = row?.[colKey]
     if (v == null) return ''
-    if (
-      colKey === 'createdOn' ||
-      colKey === 'updatedOn' ||
-      colKey === 'dob' ||
-      colKey === 'dateOfJoining' ||
-      colKey === 'dateOfLeft'
-    ) {
-      return String(v).includes('T') ? String(v).split('T')[0] : String(v)
+    if (colKey === 'createdOn' || colKey === 'updatedOn') {
+      return fmtDateTime(v)
+    }
+    if (colKey === 'dob' || colKey === 'dateOfJoining' || colKey === 'dateOfLeft') {
+      return fmtDate(v)
     }
     if (colKey === 'isActive') {
       return v === true ? 'Active' : 'Left'
@@ -4622,6 +4666,17 @@ const EmployeesList = () => {
         loading={inactiveChecklistLoading}
         ecode={currentEcode}
         employeeId={currentEmployeeId}
+      />
+
+      {/* Must live inside EmployeesList: it reads nocModalVisible / nocEmployee,
+          which are this component's state. */}
+      <NocUploadModal
+        visible={nocModalVisible}
+        employee={nocEmployee}
+        onClose={() => {
+          setNocModalVisible(false)
+          setNocEmployee(null)
+        }}
       />
 
       <div className="def" style={{ paddingBottom: 10 }}>
@@ -4820,7 +4875,7 @@ const EmployeesList = () => {
                               DOB
                             </div>
                             <div style={{ fontWeight: 500, fontSize: 9 }}>
-                              {record.dob ? String(record.dob).split('T')[0] : '-'}
+                              {record.dob ? fmtDate(record.dob) : '-'}
                             </div>
                           </Col>
                           <Col span={8}>
@@ -4828,9 +4883,7 @@ const EmployeesList = () => {
                               DOJ
                             </div>
                             <div style={{ fontWeight: 500, fontSize: 9 }}>
-                              {record.dateOfJoining
-                                ? String(record.dateOfJoining).split('T')[0]
-                                : '-'}
+                              {record.dateOfJoining ? fmtDate(record.dateOfJoining) : '-'}
                             </div>
                           </Col>
                           <Col span={8}>
@@ -5050,6 +5103,8 @@ const EmployeesList = () => {
               data?.reason,
               data?.abscondingReasonId,
               data?.blackListReasonId,
+              data?.dateOfLeaving,
+              data?.resignationTypeId,
             )
             setModalVisible(false)
           } catch (e) {}
@@ -5073,6 +5128,8 @@ const EmployeesList = () => {
               data?.reason,
               data?.abscondingReasonId,
               data?.blackListReasonId,
+              data?.dateOfLeaving,
+              data?.resignationTypeId,
             )
             setModalVisibleAbscond(false)
           } catch (e) {}
@@ -5096,6 +5153,7 @@ const TableBulkActionIcons = ({
   handleClearFilters,
 }) => {
   const theme = useSelector((state) => state?.ui?.theme)
+  const role = useSelector((state) => state?.auth?.data?.role)
   const [isEmpUploadVisible, setIsEmpUploadVisible] = useState(false)
   const [isBulkInactiveOpen, setIsBulkInactiveOpen] = useState(false)
 
@@ -5209,59 +5267,58 @@ const TableBulkActionIcons = ({
   //     setlodingLocal(false)
   //   }
   // }
-const downloadAbscondReportAsExcel = async () => {
-  try {
-    setlodingLocal(true)
+  const downloadAbscondReportAsExcel = async () => {
+    try {
+      setlodingLocal(true)
 
-    const hasDateRange = Array.isArray(abscondDateRange) && abscondDateRange.length === 2
+      const hasDateRange = Array.isArray(abscondDateRange) && abscondDateRange.length === 2
 
-    const params = {
-      pageNumber: 1,
-      pageSize: 10,
-      asExcel: true,
+      const params = {
+        pageNumber: 1,
+        pageSize: 10,
+        asExcel: true,
+      }
+
+      if (hasDateRange) {
+        const [fromDateObj, toDateObj] = abscondDateRange
+        params.fromDate = fromDateObj.format('YYYY-MM-DD')
+        params.toDate = toDateObj.format('YYYY-MM-DD')
+      }
+
+      const response = await axiosInstance.get('/api/EmployeeNew/GetAbscondReport', {
+        params,
+        responseType: 'blob',
+      })
+
+      const blob = new Blob([response.data], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      })
+
+      const url = window.URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+
+      if (hasDateRange) {
+        anchor.download = `Abscond_Report_${params.fromDate}_to_${params.toDate}.xlsx`
+      } else {
+        anchor.download = `Abscond_Report_${new Date().toISOString().split('T')[0]}.xlsx`
+      }
+
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+      window.URL.revokeObjectURL(url)
+
+      message.success('Abscond report downloaded successfully')
+      setIsAbscondReportModalOpen(false)
+      setAbscondDateRange([])
+    } catch (error) {
+      console.error('Abscond report download failed:', error)
+      message.error(error?.response?.data?.message || 'Failed to download abscond report')
+    } finally {
+      setlodingLocal(false)
     }
-
-    if (hasDateRange) {
-      const [fromDateObj, toDateObj] = abscondDateRange
-      params.fromDate = fromDateObj.format('YYYY-MM-DD')
-      params.toDate = toDateObj.format('YYYY-MM-DD')
-    }
-
-    const response = await axiosInstance.get('/api/EmployeeNew/GetAbscondReport', {
-      params,
-      responseType: 'blob',
-    })
-
-    const blob = new Blob([response.data], {
-      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    })
-
-    const url = window.URL.createObjectURL(blob)
-    const anchor = document.createElement('a')
-    anchor.href = url
-
-    if (hasDateRange) {
-      anchor.download = `Abscond_Report_${params.fromDate}_to_${params.toDate}.xlsx`
-    } else {
-      anchor.download = `Abscond_Report_${new Date().toISOString().split('T')[0]}.xlsx`
-    }
-
-    document.body.appendChild(anchor)
-    anchor.click()
-    anchor.remove()
-    window.URL.revokeObjectURL(url)
-
-    message.success('Abscond report downloaded successfully')
-    setIsAbscondReportModalOpen(false)
-    setAbscondDateRange([])
-  } catch (error) {
-    console.error('Abscond report download failed:', error)
-    message.error(error?.response?.data?.message || 'Failed to download abscond report')
-  } finally {
-    setlodingLocal(false)
   }
-}
-
 
   const items = [
     {
@@ -5459,7 +5516,6 @@ const downloadAbscondReportAsExcel = async () => {
         </div>
       </Modal>
 
-
       <div
         style={{
           padding: 5,
@@ -5516,11 +5572,17 @@ const downloadAbscondReportAsExcel = async () => {
               </Tooltip>
             )}
 
-            <Tooltip placement="top" title={'Bulk Inactivate Employees'}>
-              <Button style={{ marginLeft: 5 }} danger onClick={() => setIsBulkInactiveOpen(true)}>
-                Bulk Inactive
-              </Button>
-            </Tooltip>
+            {(role || '').replace(/\s+/g, '').toLowerCase() === 'itsuperadmin' && (
+              <Tooltip placement="top" title={'Bulk Inactivate Employees'}>
+                <Button
+                  style={{ marginLeft: 5 }}
+                  danger
+                  onClick={() => setIsBulkInactiveOpen(true)}
+                >
+                  Bulk Inactive
+                </Button>
+              </Tooltip>
+            )}
 
             {actionsMap?.export?.actionStatus && (
               <Tooltip placement="top" title={'Export'}>

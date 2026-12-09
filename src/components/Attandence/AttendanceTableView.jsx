@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import {
+  Alert,
   Select,
   DatePicker,
   Table,
@@ -33,6 +34,8 @@ import {
   mygeofenceRequestStatusLists,
   getLocations,
   fetchLocationBasedEmployees,
+  getPunchLocations,
+  getMyRegularizeOpenDates,
 } from '../../services/Services'
 import { useDispatch, useSelector } from 'react-redux'
 import { set } from '../../redux/uiSlice'
@@ -44,9 +47,13 @@ import {
   UploadOutlined,
   DeleteOutlined,
   ReloadOutlined,
+  ScheduleOutlined,
+  CalendarOutlined,
 } from '@ant-design/icons'
 import useMediaQuery from '../../hooks/useMediaQuery'
-import { punchKeyMap } from '../../VendorModule/constants'
+// Punch role labels are derived dynamically from how many punches exist that day
+// (see punchRoleLabel) instead of a fixed punchN→label map, so a 2-punch day reads
+// "Office In / Office Out" rather than mislabelling the exit as "Lunch Out".
 
 const { MonthPicker, RangePicker } = DatePicker
 const { Text } = Typography
@@ -307,15 +314,125 @@ function showHowToEnableModal(kind) {
     okText: 'Got it',
   })
 }
+/* ---- Punch list popover with a per-punch location "i" button ----
+   For a row (employee + date) it fetches each punch's device location from
+   /api/PunchLocation/ByEcodeDate (dev-only endpoint that reads prod ATTLOG read-only)
+   and shows an info icon next to every punch time. Hovering the icon reveals the
+   biometric device Location (+ mapped ST Code, if any). */
+// Label a punch by its position among the day's actual punches:
+//  - first  -> Office In, last -> Office Out (always)
+//  - 2nd -> Lunch Out, 3rd -> Lunch In (only when they aren't the last punch)
+//  - anything beyond that -> E1, E2, ...
+// So 2 punches = Office In / Office Out; 3 = Office In / Lunch Out / Office Out;
+// 4 = Office In / Lunch Out / Lunch In / Office Out.
+const punchRoleLabel = (idx, count) => {
+  if (idx === 0) return 'Office In'
+  if (idx === count - 1) return 'Office Out'
+  if (idx === 1) return 'Lunch Out'
+  if (idx === 2) return 'Lunch In'
+  return `E${idx - 2}`
+}
+
+const PunchLocationPopoverContent = ({ row, ecode }) => {
+  const [locMap, setLocMap] = useState(null) // null = loading, {} = loaded
+  const dateStr = row?.attendanceDate ? String(row.attendanceDate).split('T')[0] : null
+
+  useEffect(() => {
+    let alive = true
+    setLocMap(null)
+    if (ecode && dateStr) {
+      getPunchLocations(ecode, dateStr)
+        .then((res) => {
+          if (!alive) return
+          const list = Array.isArray(res?.data) ? res.data : []
+          const map = {}
+          list.forEach((r) => {
+            if (r?.punchNo) map[String(r.punchNo).toLowerCase()] = r
+          })
+          setLocMap(map)
+        })
+        .catch(() => alive && setLocMap({}))
+    } else {
+      setLocMap({})
+    }
+    return () => {
+      alive = false
+    }
+  }, [ecode, dateStr])
+
+  const punchKeys = Array.from({ length: 12 }, (_, i) => `punch${i + 1}`)
+  const items = punchKeys
+    .map((k) => {
+      let raw = row?.[k]
+      if ((raw === null || raw === undefined || raw === '') && k === 'punch1') raw = row?.punchIn
+      if ((raw === null || raw === undefined || raw === '') && k === 'punch2') raw = row?.punchOut
+      const val = raw
+        ? dayjs(raw, 'HH:mm:ss', true).isValid()
+          ? dayjs(raw, 'HH:mm:ss').format('hh:mm A')
+          : String(raw)
+        : '--'
+      return { key: k, val }
+    })
+    .filter((x) => x.val !== '--')
+    .map(({ key, val }, idx, arr) => {
+      const loc = locMap ? locMap[key] : undefined
+      // Show ONLY the ST Code (mapped from the punch location via the Biomax table).
+      const info =
+        locMap === null ? (
+          <Spin size="small" />
+        ) : loc?.punchStCode ? (
+          <Tooltip title={loc.punchLocation ? `Device location: ${loc.punchLocation}` : null}>
+            <Tag color="geekblue" style={{ marginInlineEnd: 0 }}>
+              {loc.punchStCode}
+            </Tag>
+          </Tooltip>
+        ) : (
+          <Tooltip
+            title={
+              loc?.punchLocation
+                ? `Location "${loc.punchLocation}" is not mapped to an ST Code in the Biomax table`
+                : 'No punch location found'
+            }
+          >
+            <Tag color="default" style={{ marginInlineEnd: 0 }}>
+              —
+            </Tag>
+          </Tooltip>
+        )
+      return {
+        key,
+        label: punchRoleLabel(idx, arr.length),
+        children: (
+          <Space size={6}>
+            <span>{val}</span>
+            {info}
+          </Space>
+        ),
+      }
+    })
+
+  return (
+    <Space style={{ display: 'flex', flexDirection: 'column' }}>
+      <Typography.Text>{dateStr || '-'}</Typography.Text>
+      <Descriptions size="small" bordered column={1} items={items} style={{ minWidth: 260 }} />
+    </Space>
+  )
+}
+
 /* --------------------- Main Component --------------------- */
 const AttendanceTableView = ({ actionsMap = {} }) => {
   const allEmployeesAllowed = ['master', 'hr', 'superadmin', 'it superadmin', 'retail hierarchy']
   const [ip, setIp] = useState('')
-  const { ecode, firstName, role, employeeId, hasReports, storeCode } =
+  const { ecode, firstName, role, employeeId, hasReports, storeCode, reportHeadName } =
     useSelector((state) => state?.auth?.data) || {}
+  // The API blanks reportHeadName when the stored manager is inactive/separated, so an
+  // empty value means the employee has nobody to approve geo attendance. We warn, but
+  // never block the punch.
+  const hasNoReportingManager = !String(reportHeadName || '').trim()
   const { selectedAttendanceEmpCode: empCodeObj } = useSelector((state) => state?.auth)
   const { isGeofenceEnabled } = useSelector((state) => state?.auth?.data || {})
   const dispatch = useDispatch()
+
   const is_HO_Or_Central = storeCode === 'RH01' || storeCode === 'RH02'
 
   const defaultECode = ecode
@@ -327,7 +444,15 @@ const AttendanceTableView = ({ actionsMap = {} }) => {
   const [selectedEmpName, setSelectedEmpName] = useState(defaultName || '')
   const [selectedEmpId, setSelectedEmpId] = useState(null)
 
-  const [selectedMonth, setSelectedMonth] = useState(dayjs())
+  // Default to the current pay-cycle month: on/after the 26th the new cycle (26th -> 25th next month)
+  // has started, so default to next month so today's new-cycle attendance is shown right away.
+  const [selectedMonth, setSelectedMonth] = useState(
+    dayjs().date() >= 26 ? dayjs().add(1, 'month') : dayjs(),
+  )
+  // Pay cycle (26th prev month -> 25th selected month) is the default for everyone --
+  // it's what payroll/reporting is built around. Calendar month (1-31) is an
+  // occasional per-view override, not a per-employee setting.
+  const [cycleMode, setCycleMode] = useState('cycle')
   const [tableSearch, setTableSearch] = useState('')
   const [apiType, setApiType] = useState('table')
 
@@ -347,6 +472,23 @@ const AttendanceTableView = ({ actionsMap = {} }) => {
 
   const [isRequestModalOpen, setIsRequestModalOpen] = useState(false)
   const [isExportModalOpen, setIsExportModalOpen] = useState(false)
+
+  // Regularize Access windows opened for THIS employee (admin-controlled). When present, the
+  // Regularize button shows even if the RBAC action is unchecked, and the request modal's
+  // date picker is restricted to these dates.
+  const [regularizeOpenDates, setRegularizeOpenDates] = useState([])
+  useEffect(() => {
+    let alive = true
+    getMyRegularizeOpenDates()
+      .then((res) => {
+        if (alive && res?.status) setRegularizeOpenDates(Array.isArray(res.data) ? res.data : [])
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [])
+  const hasOpenRegularize = regularizeOpenDates.length > 0
 
   const [attendanceDateFilterValues, setAttendanceDateFilterValues] = useState([])
   const [statusFilterValues, setStatusFilterValues] = useState([])
@@ -392,6 +534,14 @@ const AttendanceTableView = ({ actionsMap = {} }) => {
     const endOfSelectedMonth = selectedMonth.endOf('month').endOf('day')
     return endOfSelectedMonth.isAfter(today) ? today : endOfSelectedMonth
   }, [selectedMonth])
+
+  // ✅ latest selectable month in the picker.
+  // Pay cycle starts on the 26th (26th prev month -> 25th selected month). So once we're on/after
+  // the 26th, the NEXT month's cycle has begun and that month must be selectable.
+  const maxSelectableMonth = useMemo(() => {
+    const today = dayjs()
+    return today.date() >= 26 ? today.add(1, 'month') : today
+  }, [])
   const [selectedPunchRow, setSelectedPunchRow] = useState(null)
   console.log('actionsMap:', actionsMap)
 
@@ -687,7 +837,7 @@ const AttendanceTableView = ({ actionsMap = {} }) => {
         year: selectedMonth.year(),
         month: selectedMonth.month() + 1,
         eCode: selectedEmpCode,
-        useCycle: true, // pay cycle: 26th prev month -> 25th selected month
+        useCycle: cycleMode === 'cycle', // 'cycle' = 26th prev month -> 25th selected month; 'calendar' = 1st -> end of selected month
       }
       const response = await employeeAttandanceData(body)
       if (response?.status === 200) {
@@ -699,7 +849,7 @@ const AttendanceTableView = ({ actionsMap = {} }) => {
     } finally {
       await dispatch(set({ loading: false }))
     }
-  }, [selectedEmpCode, selectedMonth, dispatch])
+  }, [selectedEmpCode, selectedMonth, cycleMode, dispatch])
 
   useEffect(() => {
     fetchAttendance()
@@ -878,6 +1028,9 @@ const AttendanceTableView = ({ actionsMap = {} }) => {
   const [uploadList, setUploadList] = useState([])
   const [capturedPhoto, setCapturedPhoto] = useState(null)
   const [submittingClock, setSubmittingClock] = useState(false)
+  // 24-Nov-2026: remark is mandatory on Clock In / Clock Out (3-500 characters)
+  const [clockRemarks, setClockRemarks] = useState('')
+  const clockRemarksOk = clockRemarks.trim().length >= 3 && clockRemarks.trim().length <= 500
   const videoRef = useRef(null)
   const streamRef = useRef(null)
   const [cameraError, setCameraError] = useState('')
@@ -934,6 +1087,7 @@ const AttendanceTableView = ({ actionsMap = {} }) => {
     setCapturedPhoto(null)
     setUploadList([])
     setCameraError('')
+    setClockRemarks('')
 
     setTimeout(async () => {
       try {
@@ -1009,6 +1163,10 @@ const AttendanceTableView = ({ actionsMap = {} }) => {
       message.error('Attach exactly one proof: either a live photo OR a single file.')
       return
     }
+    if (!clockRemarksOk) {
+      message.error('Remarks are required (at least 3 characters).')
+      return
+    }
 
     const isIn = clockModalType === 'in'
     try {
@@ -1051,6 +1209,7 @@ const AttendanceTableView = ({ actionsMap = {} }) => {
       form.append('Lon', String(longitude))
       form.append('Device', ip || 'browser')
       form.append('Address', address)
+      form.append('Remarks', clockRemarks.trim())
 
       let fileToSend = null
       if (capturedPhoto) fileToSend = capturedPhoto
@@ -1268,36 +1427,6 @@ const AttendanceTableView = ({ actionsMap = {} }) => {
     fetchLocations()
   }, [])
 
-  const punchesContent = (row) => {
-    const punchKeys = Array.from({ length: 12 }, (_, i) => `punch${i + 1}`)
-
-    const items = punchKeys
-      .map((k) => {
-        let raw = row?.[k]
-
-        if ((raw === null || raw === undefined || raw === '') && k === 'punch1') raw = row?.punchIn
-        if ((raw === null || raw === undefined || raw === '') && k === 'punch2') raw = row?.punchOut
-
-        const val = raw
-          ? dayjs(raw, 'HH:mm:ss', true).isValid()
-            ? dayjs(raw, 'HH:mm:ss').format('hh:mm A')
-            : String(raw)
-          : '--'
-
-        return { key: k, label: punchKeyMap[k], children: val }
-      })
-      .filter((key) => key.children !== '--')
-
-    return (
-      <Space style={{ display: 'flex', flexDirection: 'column' }}>
-        <Typography.Text>
-          {row?.attendanceDate ? String(row?.attendanceDate || '').split('T')[0] : '-'}
-        </Typography.Text>
-        <Descriptions size="small" bordered column={1} items={items} style={{ minWidth: 220 }} />
-      </Space>
-    )
-  }
-
   /* ---------------- Table columns ---------------- */
   const columns = [
     {
@@ -1511,9 +1640,17 @@ const AttendanceTableView = ({ actionsMap = {} }) => {
         return (
           <Space>
             {noOfPunches}
-            {!is_HO_Or_Central && isPunchesMoreThan4 ? (
+            {isPunchesMoreThan4 ? (
               <span>
-                <Popover trigger={'hover'} content={() => punchesContent(row)}>
+                <Popover
+                  trigger={'hover'}
+                  content={() => (
+                    <PunchLocationPopoverContent
+                      row={row}
+                      ecode={row?.ecode || row?.eCode || selectedEmpCode}
+                    />
+                  )}
+                >
                   <InfoCircleOutlined style={{ color: 'blue', cursor: 'pointer' }} />
                 </Popover>
               </span>
@@ -1979,8 +2116,23 @@ const AttendanceTableView = ({ actionsMap = {} }) => {
             onChange={setSelectedMonth}
             format="YYYY-MM"
             placeholder="Select month"
-            disabledDate={(current) => current && current.isAfter(dayjs(), 'month')}
+            disabledDate={(current) => current && current.isAfter(maxSelectableMonth, 'month')}
           />
+
+          <Radio.Group
+            value={cycleMode}
+            onChange={(e) => setCycleMode(e.target.value)}
+            optionType="button"
+            buttonStyle="solid"
+            size="small"
+          >
+            <Radio.Button value="cycle" style={{ fontSize: 12 }}>
+              <ScheduleOutlined style={{ fontSize: 9, marginRight: 3 }} /> Pay Cycle (26-25)
+            </Radio.Button>
+            <Radio.Button value="calendar" style={{ fontSize: 12 }}>
+              <CalendarOutlined style={{ fontSize: 9, marginRight: 3 }} /> Calendar Month (1-31)
+            </Radio.Button>
+          </Radio.Group>
         </div>
 
         {/* RIGHT SIDE: action buttons + refresh */}
@@ -2008,7 +2160,7 @@ const AttendanceTableView = ({ actionsMap = {} }) => {
               Export
             </Button>
           )}
-          {actionsMap?.regularize?.actionStatus && (
+          {(actionsMap?.regularize?.actionStatus || hasOpenRegularize) && (
             <Button onClick={() => setIsRequestModalOpen(true)}>Regularize</Button>
           )}
 
@@ -2246,6 +2398,8 @@ const AttendanceTableView = ({ actionsMap = {} }) => {
       <AttendanceRequestModal
         isAttendanceRequestModalOpen={isRequestModalOpen}
         setIsAttendanceRequestModalOpen={setIsRequestModalOpen}
+        regularizeOpenDates={regularizeOpenDates}
+        rbacRegularizeOn={!!actionsMap?.regularize?.actionStatus}
       />
       <ExportAttendanceModal
         isExportAttendanceModalOpen={isExportModalOpen}
@@ -2268,7 +2422,7 @@ const AttendanceTableView = ({ actionsMap = {} }) => {
             onClick={submitClock}
             loading={submittingClock}
             icon={<InfoCircleOutlined />}
-            disabled={!isExactlyOneAttachment || submittingClock}
+            disabled={!isExactlyOneAttachment || !clockRemarksOk || submittingClock}
           >
             Submit
           </Button>,
@@ -2276,6 +2430,14 @@ const AttendanceTableView = ({ actionsMap = {} }) => {
         destroyOnClose
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {hasNoReportingManager && (
+            <Alert
+              type="warning"
+              showIcon
+              message="No reporting manager assigned"
+              description="You have no reporting manager to approve this attendance, either because none is assigned or because the assigned manager has left. Please ask HR to assign one. You can still clock in/out."
+            />
+          )}
           <div>
             <Upload
               multiple={false}
@@ -2381,6 +2543,31 @@ const AttendanceTableView = ({ actionsMap = {} }) => {
                   </Text>
                 </div>
               )}
+            </div>
+          </div>
+
+          <div>
+            <div style={{ marginBottom: 6, fontWeight: 600 }}>
+              Remarks <span style={{ color: 'red' }}>*</span>
+            </div>
+            <Input.TextArea
+              value={clockRemarks}
+              onChange={(e) => setClockRemarks(e.target.value)}
+              placeholder={`Reason / remarks for this ${clockModalType === 'in' ? 'Clock In' : 'Clock Out'} (required)`}
+              autoSize={{ minRows: 2, maxRows: 5 }}
+              maxLength={500}
+              disabled={submittingClock}
+              status={clockRemarks && !clockRemarksOk ? 'error' : ''}
+            />
+            <div
+              style={{
+                marginTop: 4,
+                fontSize: 12,
+                color: clockRemarksOk ? '#999' : '#ff4d4f',
+              }}
+            >
+              {clockRemarks.trim().length}/500
+              {!clockRemarksOk && ' — Remarks are required (at least 3 characters).'}
             </div>
           </div>
         </div>
